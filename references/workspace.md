@@ -54,6 +54,8 @@ Different repositories can be verified by concurrent processes; checks for the s
 
 Workspace CI checks only the coordination structure, not private application repositories. Each component's pipeline must execute its real checks. An empty workspace check set is not application verification.
 
+When updating several target branches, fetch their current tips and compare the proposed change against each target. If a branch has advanced, preserve its new commits and keep unrelated application changes out of the other branches. Use the repository’s pull request process for protected targets. Report the destination, review status and resulting commit for each branch.
+
 Before merging across repositories, identify shared deployment targets, databases, locks and operational jobs. Independent repository pipelines do not imply independent releases. Record the delivery order and, when the target permits only one operation, wait for each release to finish before triggering the next. If a retry still finds the target occupied, inspect the actual owner or hand off the blocker; do not remove locks or repeatedly rerun unchanged jobs. Record merge, validation and deployment outcomes separately.
 
 Coordinate edits to the shared document registry/plans/checkpoints. Separate application worktrees do not isolate workspace metadata. Use one metadata writer or separate workspace branches integrated before handoff. The tracker owns task assignment; Git/checkpoint conflicts require normal resolution. Keep component contracts with their code and shared cross-repository decisions in the workspace or their single registered authoritative page.

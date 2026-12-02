@@ -1,12 +1,12 @@
 # Release validation
 
-## Version 1.2.0 — local validation, 2026-12-02
+## Version 1.2.0 — release and adoption checks, 2026-12-02
 
-The complete suite passed on macOS with Python 3.14 (128 tests). GitLab adoption preserved an existing pipeline and a self-managed subgroup URL. A simulated pre-1.2 GitLab adapter retained its custom runtime through conflict resolution and a second update. A mixed-provider workspace used the component's own provider. Session tests distinguished browser, connector and older unscoped evidence. The hosted CI results below belong to the earlier release.
+The complete suite passed on macOS with Python 3.14 (128 tests). GitLab adoption preserved an existing pipeline and a self-managed subgroup URL. A simulated pre-1.2 GitLab adapter retained its custom runtime through conflict resolution and a second update. A mixed-provider workspace used the component's own provider. Session tests distinguished browser, connector and older unscoped evidence. The [release commit workflow](https://github.com/lucaboy/project-framework/actions/runs/46916698891) passed all four jobs, covering the full suite on Linux and macOS and the Windows core subset.
 
 Independent offline scenarios covered a read-only WordPress question after an opt-out, a specialist suggestion for a recurring REST contract gap, a mixed Confluence page with a simulated browser route, and a task split across sibling Git checkouts. A separate local Git exercise verified uncommitted changes in an existing sibling clone through a linked workspace worktree.
 
-Read-only field checks compared two current workspace branches, five component branches, the corresponding project documentation and selected task histories. One project's central workspace was documented but could not be read through the available remote access. The comparisons informed the update rules. No project pipeline, external publication or production deployment was run as part of this validation.
+Read-only field checks compared two current workspace branches, five component branches, the corresponding project documentation and selected task histories. One project's central workspace was documented but could not be read through the available remote access. The comparisons informed the update rules. During subsequent adoption, the GitHub and self-managed GitLab coordination repositories passed their hosted pipelines. The GitLab adapter also passed all 27 project tests locally, including reconstruction of the upstream scripts. Five Bitbucket components passed their local push checks. Their feature branches were published and the two-file change was verified in pull requests targeting both protected branches. At the time of this check, all ten requests awaited reviewer approval.
 
 ## Historical validation
 
@@ -73,14 +73,14 @@ Confluence connector HTML and storage XML are distinct representations. Edits re
 | Agent instructions | Language confirmation, authoritative sources, task claims, honest attestations, review and handoffs; these depend on agents respecting the protocol |
 | Actual services/clients | OAuth, account permissions, quotas, page rendering, trusted hooks, cloud execution and remote mutations require destination-specific checks |
 
-Claude Code CLI was unavailable. Hook commands passed local subprocess tests, but trusted interactive hook execution in both clients remains unverified. Real-account Bitbucket access, distributed tracker claims and publication of changed diagram attachments remain untested. No cloud-agent implementation run was performed.
+Claude Code CLI was unavailable. Hook commands passed local subprocess tests, but trusted interactive hook execution in both clients remains unverified. The 1.0.0 checks did not cover real-account Bitbucket access, distributed tracker claims or publication of changed diagram attachments. No cloud-agent implementation run was performed.
 
 Local proofs do not attest ignored dependencies, environment variables or external services. Local locks coordinate cooperating commands in one checkout, not separate computers or manual editors. Forced termination and detached child processes are not a process sandbox. Updates do not automatically translate human content or delete obsolete files. A checkpoint cannot recover unpushed code, and a publication attestation is not an independent remote consistency check.
 
 ## Remaining validation gaps
 
 - Trusted interactive hook execution in both clients and broader native Windows coverage.
-- Real-account Bitbucket operations and cloud-agent execution.
+- Bitbucket merge and post-merge pipeline outcomes on protected branches, and cloud-agent execution.
 - Concurrent task claims across independent clients, including shared-account races.
 - Publication of changed diagram attachments and browser checks across all affected pages.
 
