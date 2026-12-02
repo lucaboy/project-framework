@@ -1,5 +1,15 @@
 # Release validation
 
+## Version 1.2.0 — local validation, 2026-12-02
+
+The complete suite passed on macOS with Python 3.14 (128 tests). GitLab adoption preserved an existing pipeline and a self-managed subgroup URL. A simulated pre-1.2 GitLab adapter retained its custom runtime through conflict resolution and a second update. A mixed-provider workspace used the component's own provider. Session tests distinguished browser, connector and older unscoped evidence. The hosted CI results below belong to the earlier release.
+
+Independent offline scenarios covered a read-only WordPress question after an opt-out, a specialist suggestion for a recurring REST contract gap, a mixed Confluence page with a simulated browser route, and a task split across sibling Git checkouts. A separate local Git exercise verified uncommitted changes in an existing sibling clone through a linked workspace worktree.
+
+Read-only field checks compared two current workspace branches, five component branches, the corresponding project documentation and selected task histories. One project's central workspace was documented but could not be read through the available remote access. The comparisons informed the update rules. No project pipeline, external publication or production deployment was run as part of this validation.
+
+## Historical validation
+
 **Project Framework 1.0.0 — first public release**
 Review date: **2026-11-16**.
 

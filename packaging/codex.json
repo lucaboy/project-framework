@@ -1,0 +1,20 @@
+{
+  "extensions": {
+    "com.openai": {
+      "interface": {
+        "displayName": "Project Framework",
+        "shortDescription": "Set up project workflows",
+        "longDescription": "Initialize a new Git project or adopt an existing one. Project Framework helps developers define scope, ownership, verification commands, and durable handoffs with project instructions and templates. Preview changes before applying them. Local setup requires Git and Python 3.10 or newer. GitHub, Bitbucket, GitLab, Jira, Confluence, and OpenSpec support depends on the environment and integrations you configure.",
+        "developerName": "lucaboy",
+        "category": "Developer Tools",
+        "capabilities": ["Project initialization and adoption", "Project verification and handoffs"],
+        "websiteURL": "https://github.com/lucaboy/project-framework",
+        "supportURL": "https://github.com/lucaboy/project-framework/issues",
+        "defaultPrompt": ["Preview a Project Framework setup for this repository."],
+        "brandColor": "#243651",
+        "composerIcon": "./assets/icon.png",
+        "logo": "./assets/icon.png"
+      }
+    }
+  }
+}

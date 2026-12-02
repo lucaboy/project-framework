@@ -15,7 +15,9 @@ def skipped(directory, names):
     drop = {name for name in names if name in {".DS_Store", "__pycache__"} or name.endswith(".zip")}
     if Path(directory) == PACKAGE:
         # Only here: assets/ ships a .gitignore that every generated project needs.
-        drop |= {".git", ".gitignore", ".gitattributes", ".github", "tests", "dist"} & set(names)
+        drop |= {".git", ".gitignore", ".gitattributes", ".github", "tests", "dist", "packaging"} & set(names)
+    if Path(directory) == PACKAGE / "scripts" and "build_plugins.py" in names:
+        drop.add("build_plugins.py")
     return drop
 
 

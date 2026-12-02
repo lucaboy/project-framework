@@ -1,0 +1,11 @@
+{
+  "description": "Initialize or adopt a Git project with a workflow for scope, ownership, verification, and resuming work.",
+  "author": {
+    "name": "lucaboy",
+    "url": "https://github.com/lucaboy"
+  },
+  "homepage": "https://github.com/lucaboy/project-framework",
+  "repository": "https://github.com/lucaboy/project-framework",
+  "license": "MIT",
+  "keywords": ["project-management", "project-setup", "workflow", "verification"]
+}

@@ -98,7 +98,8 @@ def merge_hooks(current, incoming):
 def inventory(root):
     names = {"package.json", "pyproject.toml", "requirements.txt", "go.mod", "Cargo.toml",
              "composer.json", "Gemfile", "Dockerfile", "docker-compose.yml", "compose.yaml",
-             "pnpm-lock.yaml", "yarn.lock", "package-lock.json", "Makefile", "justfile"}
+             "pnpm-lock.yaml", "yarn.lock", "package-lock.json", "Makefile", "justfile", "pom.xml",
+             "build.gradle", "build.gradle.kts", "pubspec.yaml", "theme.json", "block.json"}
     found = []
     skip = {".git", "node_modules", ".venv", "venv", "vendor", "dist", "build", ".project"}
     # Bounded traversal, never follow links or execute discovered package scripts.
@@ -118,7 +119,7 @@ def inventory(root):
 def release_notes(root):
     """Pipelines that publish on merge make a harmless-looking pull request a release."""
     pipelines = sorted((root / ".github/workflows").glob("*.y*ml")) if (root / ".github/workflows").is_dir() else []
-    pipelines += [root / "bitbucket-pipelines.yml"] if (root / "bitbucket-pipelines.yml").is_file() else []
+    pipelines.extend(root / name for name in ("bitbucket-pipelines.yml", ".gitlab-ci.yml") if (root / name).is_file())
     releasing = []
     for path in pipelines[:40]:
         if path.is_symlink():

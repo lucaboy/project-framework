@@ -1,0 +1,8 @@
+project-checks:
+  image: python:3.12
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+  script:
+    - python3 scripts/project.py doctor
+    - python3 scripts/project.py verify

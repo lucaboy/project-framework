@@ -20,6 +20,9 @@ Hook configuration is not proof of activation. Check support and trust in the ac
 
 | Documentation | Used for |
 | --- | --- |
+| [GitLab CI rules](https://docs.gitlab.com/ci/jobs/job_rules/) | Merge request and default-branch checks |
+| [Atlassian OAuth resources](https://developer.atlassian.com/cloud/confluence/oauth-2-3lo-apps/) | Sites covered by the current grant and limits of site discovery |
+| [Git worktrees](https://git-scm.com/docs/git-worktree) | Linked worktrees and shared repository identity |
 | [GitHub repository API](https://docs.github.com/en/rest/repos/repos#get-a-repository) | Reading the exact repository and reported permissions |
 | [GitHub CLI authentication](https://cli.github.com/manual/gh_auth_status) | Checking CLI authentication |
 | [Bitbucket Pipelines](https://support.atlassian.com/bitbucket-cloud/docs/configure-bitbucket-pipelinesyml/) | Provider-specific CI configuration |
@@ -34,3 +37,9 @@ Remote publication is an agent/client operation, not a Python helper capability.
 [OpenSpec](https://github.com/Fission-AI/OpenSpec) is an optional local dependency, pinned to [2.0.0](https://www.npmjs.com/package/@fission-ai/openspec/v/2.0.0). Its package and transitive dependencies are recorded in `assets/project/common/.project/tooling/package-lock.json`. Setup uses [npm ci](https://docs.npmjs.com/cli/v11/commands/npm-ci) with lifecycle scripts disabled. No installed OpenSpec implementation is included in the release archive.
 
 Reuse the project's existing planning format when it already meets the task's needs. Selecting this framework does not require another specification tool or a change to the authoritative tracker.
+
+## Specialist skills and evaluation
+
+The [Agent Skills specification](https://agentskills.io/specification) describes loading detail on demand. The [evaluation guide](https://agentskills.io/skill-creation/evaluating-skills) describes testing realistic requests with observable outcomes. For a proposed dependency, inspect the publisher, revision and complete skill contents, including scripts and external access. [Anthropic security considerations](https://platform.claude.com/docs/en/agents-and-tools/agent-skills/overview#security-considerations)
+
+The [WordPress project's skill repository](https://github.com/WordPress/agent-skills) illustrates a maintainer source with task-specific options for plugins, themes and REST endpoints. Evaluate a particular skill at a specific revision when a project needs it.

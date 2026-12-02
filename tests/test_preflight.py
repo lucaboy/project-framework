@@ -265,3 +265,18 @@ class PreflightTests(base.ProjectFixture):
         self.assertFalse(old.exists())
         self.assertTrue(unrelated.exists())
         self.assertTrue(self.module.session_path("chat-new").is_file())
+
+    def test_browser_read_is_specific_to_its_route_and_legacy_evidence_is_unscoped(self):
+        self.links(confluence_url="https://site-b.atlassian.net/wiki", confluence_space_key="APP")
+        required = ("--require", "confluence")
+        self.check("chat-a", *required, "--via", "connector")
+        evidence = dict(service="confluence", identity="editor", tool="Chrome", evidence="APP page 42 read")
+        _, report = self.record(**evidence, via="browser")
+        self.assertEqual(report["blocked"], ["confluence"])
+        self.assertEqual(self.check("chat-a", *required, "--via", "connector")[0].returncode, 2)
+        _, browser = self.check("chat-a", *required, "--via", "browser")
+        self.assertTrue(browser["ready_for_requested_reads"])
+        self.assertEqual(browser["services"]["confluence"]["write_access"], "unverified")
+        self.record(**evidence)
+        self.assertEqual(self.check("chat-a", *required, "--via", "browser")[0].returncode, 2)
+        self.assertEqual(self.check("chat-a", *required)[0].returncode, 0)

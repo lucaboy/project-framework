@@ -26,6 +26,7 @@ STATE = ".project/template-state.json"
 PENDING = ".project/local/framework-pending.json"
 CHOICES = ("name", "slug", "provider", "tracker", "profile", "kind", "workspace_url")
 TOKEN = re.compile(r"@@([A-Z_]+)@@")
+PUBLIC_PROVIDERS = {"github.com": "github", "bitbucket.org": "bitbucket", "gitlab.com": "gitlab"}
 PROJECT_OWNED = {
     "README.md", ".project/config.json", "openspec/config.yaml",
     "docs/INDEX.md", "docs/PRODUCT.md", "docs/ARCHITECTURE.md",
@@ -33,7 +34,7 @@ PROJECT_OWNED = {
     "docs/MARKETING.md", "docs/CLIENTS.md",
     ".claude/settings.json", ".codex/hooks.json", ".codex/config.toml",
     # Stubs that every project is expected to edit: an upstream change must not block updates.
-    ".env.example", ".github/workflows/ci.yml", "bitbucket-pipelines.yml",
+    ".env.example", ".github/workflows/ci.yml", "bitbucket-pipelines.yml", ".gitlab-ci.yml",
 }
 
 
@@ -175,12 +176,12 @@ def validate_answers(answers):
         raise Problem("Slug: use lowercase letters, digits and single hyphens.")
     if not answers["name"].strip() or any(ord(c) < 32 for c in answers["name"]):
         raise Problem("Name must be nonempty and on one line.")
-    if answers["provider"] not in {"github", "bitbucket"}:
+    if answers["provider"] not in PUBLIC_PROVIDERS.values():
         raise Problem("Unsupported provider.")
     if answers["tracker"] not in {"jira", "github"}:
         raise Problem("Unsupported tracker.")
-    if answers["provider"] == "bitbucket" and answers["tracker"] == "github":
-        raise Problem("Use Jira with Bitbucket; a parallel GitHub tracker is not created.")
+    if answers["provider"] != "github" and answers["tracker"] == "github":
+        raise Problem("The GitHub Issues adapter requires a GitHub repository.")
     if answers["profile"] not in {"generic", "web"}:
         raise Problem("Unsupported profile.")
     if answers["kind"] not in {"single", "workspace", "component"}:
@@ -256,7 +257,8 @@ def render(answers):
         # the workspace pipeline can only check the structure.
         files[".gitignore"] += b"repos/\n"
         for name, line in ((".github/workflows/ci.yml", b"      - run: python3 scripts/project.py verify\n"),
-                           ("bitbucket-pipelines.yml", b"            - python3 scripts/project.py verify\n")):
+                           ("bitbucket-pipelines.yml", b"            - python3 scripts/project.py verify\n"),
+                           (".gitlab-ci.yml", b"    - python3 scripts/project.py verify\n")):
             if name in files:
                 files[name] = files[name].replace(line, b"")
     branch = json.dumps(answers.get("default_branch", "main")).encode()
@@ -281,7 +283,7 @@ def suggested_names(answers):
             "confluence_space_key": key, "hub_page_title": answers["name"] + " — Hub"}
 
 
-def existing_git(root):
+def existing_git(root, provider=None):
     """Read only this repository; never infer state from an ancestor checkout."""
     if not root.exists():
         return None
@@ -294,14 +296,15 @@ def existing_git(root):
     if not top or Path(top).resolve() != root.resolve():
         return None
     remote = read("config", "--get", "remote.origin.url")
-    match = re.fullmatch(r"git@(?P<host>github\.com|bitbucket\.org):(?P<path>[^\s]+)", remote)
+    match = re.fullmatch(r"git@([\w.-]+):([\w./-]+)", remote)
     if match:
-        repository = "https://" + match["host"] + "/" + match["path"].removesuffix(".git").rstrip("/")
-    else:
-        parsed = urlsplit(remote)
-        repository = ("https://" + parsed.hostname + parsed.path.removesuffix(".git").rstrip("/")) if (
-            parsed.scheme == "https" and parsed.hostname in {"github.com", "bitbucket.org"}
-            and not parsed.username and not parsed.password and not parsed.query and not parsed.fragment) else ""
+        remote = f"https://{match[1]}/{match[2]}"
+    parsed = urlsplit(remote)
+    repository = ""
+    if (parsed.scheme == "https" and parsed.hostname and (parsed.hostname in PUBLIC_PROVIDERS or provider == "gitlab")
+            and parsed.netloc.lower() in {parsed.hostname, parsed.hostname + ":443"}
+            and not parsed.query and not parsed.fragment and re.fullmatch(r"/[\w./-]+", parsed.path)):
+        repository = "https://" + parsed.hostname + parsed.path.rstrip("/").removesuffix(".git")
     branch = read("symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD").removeprefix("origin/")
     if not branch:
         branches = read("for-each-ref", "--format=%(refname:short)", "refs/heads").splitlines()
@@ -383,7 +386,7 @@ def init(args, root):
                "profile": args.profile, "kind": args.kind, "workspace_url": (args.workspace_url or "").rstrip("/")}
     if safe_path(root, "AGENTS.override.md").exists():
         answers["root_override"] = True
-    repository = existing_git(root)
+    repository = existing_git(root, args.provider)
     if repository and repository["default_branch"] != "main":
         answers["default_branch"] = repository["default_branch"]
     files = render(answers)
@@ -405,7 +408,7 @@ def init(args, root):
         project_config["default_branch"] = repository["default_branch"]
         project_config["integrations"]["repository_url"] = repository["repository_url"]
         remote = repository["repository_url"]
-        if remote and ((urlsplit(remote).hostname == "bitbucket.org") != (args.provider == "bitbucket")):
+        if remote and PUBLIC_PROVIDERS.get(urlsplit(remote).hostname, args.provider) != args.provider:
             raise Problem("Selected provider differs from origin; select the existing provider before adoption.")
         files[".project/config.json"] = json_bytes(project_config)
     report = None
@@ -471,6 +474,9 @@ def update(args, root):
         state["answers"]["workspace_url"] = args.workspace_url.rstrip("/")
         validate_answers(state["answers"])
     incoming = render(state["answers"])
+    # GitLab manifests predating the official adapter were produced by a local fork.
+    # Its recorded hashes identify that fork's templates, so differences need review.
+    fork_baseline = state["answers"]["provider"] == "gitlab" and version_tuple(original_version) < (1, 2, 0)
     keep = set(args.keep)
     unknown = sorted(keep - incoming.keys())
     if unknown:
@@ -498,7 +504,7 @@ def update(args, root):
                 adopted[name] = adoption.metadata(current, "block", name)
             elif new_hash == base:
                 pass  # Upstream unchanged: a local edit inside the section is not a conflict.
-            elif digest(current_body) == base:
+            elif digest(current_body) == base and not fork_baseline:
                 # Preserve every byte outside the managed section, even with mixed line endings.
                 changes[name] = adoption.replace_block(original, new_body, name)
                 adopted[name] = adoption.metadata(changes[name], "block", name)
@@ -531,7 +537,7 @@ def update(args, root):
             current = current.replace(b"\r\n", b"\n")
         if current is not None and digest(current) == new_hash:
             adopted[name] = {"sha256": new_hash, "ownership": "template"}
-        elif (current is None and prior is None) or (current is not None and digest(current) == old_hash):
+        elif (current is None and prior is None) or (current is not None and digest(current) == old_hash and not fork_baseline):
             changes[name] = data
             adopted[name] = {"sha256": new_hash, "ownership": "template"}
         elif new_hash != old_hash:
@@ -544,7 +550,7 @@ def update(args, root):
     if conflicts:
         emit({"status": "conflict", "files": sorted(conflicts), "diffs": conflicts, "writes": 0,
               "warnings": update_warnings(root, bool(changes or conflicts)),
-              "message": "No files written: these files changed in both the project and the skill.",
+              "message": "Review the differences against the project's template baseline. No files written.",
               "next": "On a branch, manually integrate the needed changes from each diff (- project, + skill), "
                       "then retry with --keep PATH for each file whose project version is retained."})
         return 2
@@ -581,7 +587,7 @@ def main():
     create.add_argument("destination", type=Path)
     create.add_argument("--name", required=True)
     create.add_argument("--slug")
-    create.add_argument("--provider", choices=["github", "bitbucket"], default="github")
+    create.add_argument("--provider", choices=sorted(PUBLIC_PROVIDERS.values()), default="github")
     create.add_argument("--tracker", choices=["jira", "github"], default="jira")
     create.add_argument("--profile", choices=["generic", "web"], default="generic")
     create.add_argument("--kind", choices=["single", "workspace", "component"], default="single",

@@ -21,6 +21,7 @@ ROOT = Path(__file__).resolve().parent.parent
 TTL = 600
 IDENTITY = {}
 SERVICES = ("repository", "jira", "confluence")
+ROUTES = ("connector", "browser", "cli", "api")
 OUTCOMES = ("verified_read", "auth_required", "access_denied", "not_found_or_denied",
             "unavailable", "network_error", "unverified")
 
@@ -103,7 +104,7 @@ def components(value):
     """Application repositories of a workspace: each one is a destination of its own."""
     if value.get("kind") != "workspace":
         return {}
-    return {entry["name"]: {"provider": value["provider"], "url": clean_url(entry.get("url", ""))}
+    return {entry["name"]: {"provider": entry.get("provider", value["provider"]), "url": clean_url(entry.get("url", ""))}
             for entry in value.get("repositories", []) if isinstance(entry, dict) and entry.get("name")}
 
 
@@ -235,7 +236,28 @@ def fresh(item):
         return False
 
 
+def update_readiness(report):
+    """Use the same route and freshness rules after a local check and a client attestation."""
+    services = report["services"]
+    via = report.get("required_via")
+    blocked = []
+    pending = [name for name, item in services.items() if item["status"] == "agent_check_required"]
+    for name in report["required"]:
+        item = services[name]
+        wrong_route = via and item.get("via") != via
+        if wrong_route or item["status"] != "verified_read" or not fresh(item):
+            blocked.append(name)
+        if wrong_route and item["status"] == "verified_read" and name not in pending:
+            pending.append(name)
+    pending.extend("repository:" + name for name, item in report.get("repositories", {}).items()
+                   if item["status"] == "agent_check_required")
+    report.update(blocked=blocked, ready_for_requested_reads=not blocked, agent_checks=pending)
+
+
 def check(args):
+    via = getattr(args, "via", None)
+    if via and not args.require:
+        raise Notice("--via needs a service selected with --require.")
     value = configuration()
     session = args.session or os.environ.get("CODEX_THREAD_ID") or str(uuid.uuid4())
     old = load_current(session, value)
@@ -246,12 +268,17 @@ def check(args):
         if configured(service, target):
             item["status"] = "agent_check_required"
             previous = (old or {}).get("services", {}).get(service)
-            if not args.refresh and previous and previous.get("source") == "agent_readonly_probe" and fresh(previous):
+            probe_cli = (args.live and service == "repository" and service in args.require and via == "cli"
+                         and target["provider"] == "github" and (previous or {}).get("via") != "cli")
+            if (not args.refresh and not probe_cli and previous and previous.get("source") == "agent_readonly_probe"
+                    and fresh(previous)):
                 item = previous
-            elif args.live and service == "repository" and target["provider"] == "github":
+            elif (args.live and service == "repository" and target["provider"] == "github"
+                  and (service not in args.require or via in (None, "cli"))):
                 result = github_probe(target)
                 if result:
                     item.update(result)
+                    item["via"] = "cli"
                     item["checked_at"] = now()
         items[service] = item
     repositories = {}
@@ -267,21 +294,19 @@ def check(args):
                 result = github_probe(target)
                 if result:
                     item.update(result)
+                    item["via"] = "cli"
                     item["checked_at"] = now()
         repositories[name] = item
-    required = args.require or []
-    blocked = [name for name in required if items[name]["status"] != "verified_read" or not fresh(items[name])]
     report = {"schema_version": 1, "session": session, "scope": scope_hash(value), "at": now(),
               "tools": tool_inventory(value), "services": items, "repositories": repositories,
-              "required": required, "blocked": blocked, "ready_for_requested_reads": not blocked,
-              "agent_checks": [name for name, item in items.items() if item["status"] == "agent_check_required"]
-              + ["repository:" + name for name, item in repositories.items() if item["status"] == "agent_check_required"],
+              "required": args.require or [], "required_via": via,
               "guide": ".project/INTEGRATIONS.md", "ttl_seconds": TTL,
               "note": "No remote writes, installations or login. Test MCP/plugins in the current client."}
+    update_readiness(report)
     save(session_path(session), report)
     prune(session_path(session).parent)
     emit(report)
-    return 2 if blocked else 0
+    return 2 if report["blocked"] else 0
 
 
 def record(args):
@@ -313,14 +338,10 @@ def record(args):
     section = report.setdefault("repositories", {}) if args.repo else report["services"]
     section[args.repo or args.service] = {
         "target": target, "status": args.status, "source": "agent_readonly_probe", "checked_at": now(),
-        "identity": args.identity, "tool": args.tool, "evidence": args.evidence,
+        "identity": args.identity, "tool": args.tool, "via": args.via, "evidence": args.evidence,
         "read_access": args.status == "verified_read", "write_access": "unverified",
         "note": "Agent attestation based on reads in the client; the Python process cannot see MCP tools."}
-    report["blocked"] = [name for name in report["required"] if report["services"][name]["status"] != "verified_read"
-                         or not fresh(report["services"][name])]
-    report["ready_for_requested_reads"] = not report["blocked"]
-    report["agent_checks"] = [name for name, item in report["services"].items() if item["status"] == "agent_check_required"] + [
-        "repository:" + name for name, item in report.get("repositories", {}).items() if item["status"] == "agent_check_required"]
+    update_readiness(report)
     save(session_path(args.session), report)
     emit(report)
     return 0
@@ -348,8 +369,8 @@ def hook(args):
     status = ", ".join(f"{name}={item['status']}" for name, item in report["services"].items())
     context = (f"Project Framework: session preflight {session}. {status}. "
                "Read AGENTS.md and .project/WORKFLOW.md. Before using external services read "
-               ".project/INTEGRATIONS.md, discover available tools and complete MCP/plugin read probes "
-               "for the configured targets. Record actual results with scripts/preflight.py record "
+               ".project/INTEGRATIONS.md and probe the exact target through the route needed for the task. "
+               "Record actual results with scripts/preflight.py record --via ROUTE "
                f"--session {session}; do not reuse results from other chats. "
                "An unavailable service blocks only operations that depend on it. "
                "Do not install tools or start login from the hook. OAuth may need user interaction. "
@@ -366,6 +387,7 @@ def main(argv=None):
     checks.add_argument("--live", action="store_true", help="Allow GitHub CLI reads when configured.")
     checks.add_argument("--refresh", action="store_true", help="Ignore previous evidence, including in this session.")
     checks.add_argument("--require", action="append", choices=SERVICES, default=[])
+    checks.add_argument("--via", choices=ROUTES, help="Require read evidence through this route for the selected services.")
     evidence = sub.add_parser("record")
     evidence.add_argument("--session", required=True)
     evidence.add_argument("--service", choices=SERVICES, required=True)
@@ -374,6 +396,7 @@ def main(argv=None):
     evidence.add_argument("--repo", help="With --service repository: a workspace repository name.")
     evidence.add_argument("--identity")
     evidence.add_argument("--tool")
+    evidence.add_argument("--via", choices=ROUTES, help="How this read was performed.")
     evidence.add_argument("--evidence")
     start = sub.add_parser("hook")
     start.add_argument("--client", choices=("codex", "claude"), required=True)

@@ -63,7 +63,7 @@ class ProjectTests(ProjectFixture):
         self.assertFalse(self.project.exists())
 
     def test_provider_and_tracker_profiles(self):
-        for provider, tracker in [("github", "jira"), ("github", "github"), ("bitbucket", "jira")]:
+        for provider, tracker in [("github", "jira"), ("github", "github"), ("bitbucket", "jira"), ("gitlab", "jira")]:
             with self.subTest(provider=provider, tracker=tracker):
                 self.project = self.base / (provider + tracker)
                 script = self.create(provider, tracker, "web")
@@ -73,6 +73,7 @@ class ProjectTests(ProjectFixture):
                 self.assertFalse(json.loads(result.stdout)["application_commands_configured"])
                 self.assertEqual((self.project / ".github/workflows/ci.yml").exists(), provider == "github")
                 self.assertEqual((self.project / "bitbucket-pipelines.yml").exists(), provider == "bitbucket")
+                self.assertEqual((self.project / ".gitlab-ci.yml").exists(), provider == "gitlab")
                 self.assertEqual((self.project / ".github/ISSUE_TEMPLATE/task.yml").exists(), tracker == "github")
                 self.assertIn("Areas to map", (self.project / "docs/ARCHITECTURE.md").read_text())
 

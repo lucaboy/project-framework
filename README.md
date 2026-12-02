@@ -1,12 +1,18 @@
 # Project Framework
 
-**Version 1.1.0 · MIT · Python >=3.10**
+**Version 1.2.0 · MIT · Python >=3.10**
 
 A methodological framework for agent-assisted project work. It defines how to establish intent, scope a task, plan changes, execute them, verify outcomes and preserve the decisions needed to continue.
 
 The method is expressed as project instructions, reusable templates and executable checks. It can be introduced into an existing project or used from the start. The skill configures the workflow; generated project instructions guide its day-to-day application.
 
 During setup, the maintainer can opt into a [credential workflow](references/secrets.md) for personal identities, project environments and delegated operations. The project records the choice for subsequent sessions.
+
+## Start with a request
+
+“Help me understand how this project works” is enough for an initial walkthrough. For a permanent setup, try “Adopt the workflow in this repository and keep our current tools.” To continue work, give the agent the task or the project link and say what outcome you need. The agent finds the appropriate checkout and explains any decision that needs your input.
+
+The agent may suggest a specialist skill when a real task exposes a gap. It checks the source, version and access first. You can ignore a suggestion or ask to stop receiving them. [Suggestion criteria](assets/project/common/docs/GUIDE.md#optional-specialist-skills)
 
 ## How it works
 
@@ -36,14 +42,14 @@ The method does not prescribe a team size, application architecture or deploymen
 | Capability | Included implementation |
 | --- | --- |
 | Project instructions | Codex `AGENTS.md`, Claude Code import, shared workflow and optional client hooks |
-| Repository setup | GitHub or Bitbucket; single repository, workspace and component layouts |
+| Repository setup | GitHub, Bitbucket or GitLab; single repository, workspace and component layouts |
 | Task tracking | GitHub Issues or Jira; one configured authoritative tracker, with local IDs when disconnected |
 | Planning | Existing project conventions; optional pinned OpenSpec integration |
 | Verification | Configured commands, checkout-bound evidence and provider-specific CI templates |
 | Documentation | Versioned sources and an optional Confluence projection with registered authoritative pages |
 | Continuity | Task checkpoints, repository revisions and access/dependency checks on resume |
 
-Currently supported provider/tracker combinations are GitHub + GitHub Issues, GitHub + Jira and Bitbucket + Jira. Choose from the project's existing tools and requirements; no combination is a methodological requirement. Confluence and OpenSpec are optional. Using a different service does not imply that the bundled scripts support it.
+Currently supported provider/tracker combinations are GitHub with GitHub Issues or Jira, and Bitbucket or GitLab with Jira. Choose from the project's existing tools and requirements; no combination is a methodological requirement. Confluence and OpenSpec are optional. Using a different service does not imply that the bundled scripts support it.
 
 The package also provides dry-run adoption, conservative template updates and interruption recovery. English instructions and CLI messages are separate from the user-confirmed language of task/document content. Example documentation topics are starting points, not required project workstreams.
 
@@ -70,6 +76,8 @@ Choose personal or project installation, not both. Codex uses `.agents/skills/pr
 Invoke `$project-framework` in Codex or the corresponding discovered skill in Claude Code. For example: “Apply the project methodology to this repository: establish authoritative sources, task and planning conventions, verification criteria and delivery checkpoints. Reuse the existing tools and preserve project-owned content.”
 
 The agent suggests a content language from your messages and asks for confirmation unless you already chose it explicitly. A saved choice is not silently changed by a later conversation language. Existing human content is preserved.
+
+To build and test plugin packages for Codex and Claude Code, see [Plugin distribution](packaging/SUBMISSION.md).
 
 ## Local CLI
 

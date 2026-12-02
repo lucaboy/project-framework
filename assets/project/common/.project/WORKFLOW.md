@@ -1,6 +1,6 @@
 # Working protocol
 
-A **task** produces one verifiable outcome; an **initiative** coordinates several. Define scope and acceptance criteria. Separate concurrent task contexts. Scale planning to risk/dependencies, reuse project conventions and existing authorization; phases are not additional approval gates.
+For a read-only question, answer from evidence. For a change, define one verifiable outcome per task. Coordinate related tasks as an initiative. Reuse existing conventions and authorization.
 
 Use the confirmed `content_language` in `.project/config.json` for task/document prose. If empty, suggest the user's language, English or another choice; save explicit consent with `project.py language --set "<language>" --apply`. Reuse it on resume. Do not translate existing content automatically; instructions and identifiers stay English.
 
@@ -11,14 +11,14 @@ Use the confirmed `content_language` in `.project/config.json` for task/document
 3. Keep one issue per result, usually per repository involved. Implementation checklists stay in the chosen plan (for example OpenSpec's `tasks.md`), not in a ticket for each coding step.
 4. Read the current owner and status before claiming. Stop if another owner is active. Use conditional updates/version checks if the service provides them, then assign, transition and add the Started comment using supported calls. Read back ownership and status before editing code. These operations may be separate and are **not a distributed lock**. If agents share one account or race, record the agent/session and branch in the comment and coordinate a single claimant before proceeding. A local checkpoint cannot arbitrate remote ownership.
 
-Write only within the configured tracker project/Confluence space. Deletion, permission changes, messages or writes elsewhere need explicit authorization. Preserve human-authored content; comment or propose corrections. Whole-body updates may lose rich content: use current tool schemas and fresh versions for authorized targeted edits.
+Use the configured destinations or an explicitly authorized secondary board. Check its site, key, owner and scope. A map link alone grants no authority. Preserve human prose and rich content through targeted edits. Deletion, permission changes and messages need explicit authorization.
 
 ## 2. Execution
 
 - Use a task branch, such as `APP-123-password-reset`. Concurrent agents in one repository need separate worktrees; in a workspace: `git -C repos/NAME worktree add ../NAME-APP-123 -b APP-123-password-reset`.
 - In a workspace use `git -C repos/NAME`. `project.py repos --update` explicitly fetches and fast-forwards clean default-branch checkouts; other branches and dirty trees remain in place.
 - Run `python3 scripts/project.py verify`; in a workspace use `verify --repo NAME`, or `--repo NAME=PATH` for a worktree. Repeat after interruption or changes to sources/checks/environment. A commit with identical sources does not invalidate the proof.
-- A repository without checks cannot deliver verified software. Establish a meaningful check first.
+- Match evidence to the requested result. If it spans components or a deployment, check the user flow in the named environment.
 - Request independent review of the diff and acceptance criteria using `.project/REVIEW.md`.
 - Shared checkpoints, document registry and plans belong in the workspace. Serialize edits to that shared checkout, or use separate workspace branches and integrate them before handoff; do not have parallel agents commit on a shared main branch. CLI locks cover one checkout only, not manual edits.
 
@@ -36,7 +36,7 @@ Maintain relevant documents; templates do not require additional workstreams. Ve
 
 `project.py docs` lists source changes requiring publication. `page_authoritative` means only that a page URL is registered, not that its content or access was checked. Changing the source path or page URL clears previous publication evidence.
 
-With `automation.documentation=guided`, update owned generated pages within scope and list proposed new pages for confirmation without stopping unrelated work; `automatic` also creates new pages, and `manual` proposes all remote edits. Regenerate the **Project map** child with `project.py hub` when repository/document links change. Translate draft prose to the confirmed language and preserve its JSON manifest. Never replace the human-authored hub.
+With `automation.documentation=guided`, update owned generated pages within scope and list proposed new pages for confirmation without stopping unrelated work; `automatic` also creates new pages, and `manual` proposes all remote edits. When links change, refresh the generated map in the confirmed language. On a mixed page, edit only the generated section. Preserve the hub and human guidance.
 
 ## 5. Delivery
 

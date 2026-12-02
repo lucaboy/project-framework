@@ -2,7 +2,7 @@
 
 ## Initial choices
 
-Inspect existing tools and reuse user choices. The generator supports GitHub + GitHub Issues, GitHub + Jira and Bitbucket + Jira. Pass the selected provider and tracker explicitly: CLI defaults are not evidence of a project preference. Resolve missing choices from actual requirements. Confluence is optional. Do not migrate repositories or combine backlogs as a side effect; identify unsupported integrations instead of silently replacing them.
+Inspect existing tools and reuse user choices. The generator supports GitHub with GitHub Issues or Jira, and Bitbucket or GitLab with Jira. Pass the selected provider and tracker explicitly: CLI defaults are not evidence of a project preference. Resolve missing choices from actual requirements. Confluence is optional. Do not migrate repositories or combine backlogs as a side effect; identify unsupported integrations instead of silently replacing them.
 
 `single` is one repository; `workspace` and `component` support multiple repositories (see [workspace.md](workspace.md)). `generic` chooses no stack. `web` adds areas to map for frontend, backend and infrastructure, without imposing frameworks or code directories. Documentation stubs are not completed reviews.
 
@@ -40,7 +40,7 @@ Software `review`/`done` checkpoints require a current passing proof; other doma
 
 Run `framework.py update <directory>` on a branch based on a saved Git state, and repeat for each component repository. If there is no commit, the plan warns that rollback/review lacks a baseline; arrange an initial snapshot before applying an update.
 
-The manifest stores version, options and distributed hashes. Updates change untouched managed files or delimited sections. Project-owned configuration, documents, hooks, CI, OpenSpec and checkpoints are preserved; removed templates are not deleted. Inspect the language impact below before applying.
+The manifest stores version, options and distributed hashes. Updates change untouched managed files or delimited sections. Project-owned configuration, documents, hooks, CI, OpenSpec and checkpoints are preserved; removed templates are not deleted. GitLab manifests older than 1.2 came from project-specific adapters. The first update treats differences from those managed files as conflicts even when their recorded hashes match the local copy. Compare implementation and project tests before resolving individual files. Inspect the language impact below before applying.
 
 A conflict needs three distinct versions: recorded template base, project content and new template. If upstream did not change a locally edited file, no conflict is raised. On conflict, exit 2 and zero writes; `diffs` shows project (`-`) versus skill (`+`). Integrate the needed changes manually, then preview again with `--keep <path>` for each conflict. With `--apply`, this retains the project file and records the new upstream base. It does not verify your manual integration; omitted upstream changes are not proposed again until a later upstream change. Restore missing managed-section markers before retrying.
 

@@ -172,3 +172,40 @@ class AdoptionTests(base.ProjectFixture):
         self.assertIn("Regola upstream", (self.project / "AGENTS.override.md").read_text())
         value = json.loads(run(update, "update", self.project).stdout)
         self.assertEqual((value["status"], value["files"]), ("plan", []))
+
+    def test_self_managed_gitlab_preserves_existing_pipeline_and_nested_origin(self):
+        subprocess.run(["git", "init", "-qb", "develop", str(self.project)], check=True)
+        subprocess.run(["git", "-C", str(self.project), "remote", "add", "origin",
+                        "git@source.example.org:group/subgroup/app.git"], check=True)
+        pipeline = self.project / ".gitlab-ci.yml"
+        original = b"deploy:\n  script: ./deploy.sh\n"
+        pipeline.write_bytes(original)
+        result = run(FRAMEWORK, "init", self.project, "--name", "App", "--provider", "gitlab",
+                     "--tracker", "jira", "--adopt", "--apply")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertEqual(pipeline.read_bytes(), original)
+        config = json.loads((self.project / ".project/config.json").read_text())
+        self.assertEqual(config["integrations"]["repository_url"], "https://source.example.org/group/subgroup/app")
+        self.assertEqual(config["default_branch"], "develop")
+        self.assertTrue(any(".gitlab-ci.yml" in note for note in json.loads(result.stdout)["adoption"]["notes"]))
+        self.assertEqual(run(FRAMEWORK, "update", self.project, "--apply").returncode, 0)
+        self.assertEqual(pipeline.read_bytes(), original)
+
+    def test_adapted_gitlab_baseline_requires_review_before_replacing_local_runtime(self):
+        fork = self.newer_skill()
+        (fork / "VERSION").write_text("1.1.0\n")
+        asset = fork / "assets/project/common/scripts/project.py"
+        asset.write_text(asset.read_text() + "\n# project-specific CI integration\n")
+        init = run(fork / "scripts/framework.py", "init", self.project, "--name", "Legacy", "--provider", "gitlab", "--apply")
+        self.assertEqual(init.returncode, 0, init.stdout)
+        helper = self.project / "scripts/project.py"
+        manifest = self.project / ".project/template-state.json"
+        before = (helper.read_bytes(), manifest.read_bytes())
+        update = run(FRAMEWORK, "update", self.project, "--apply")
+        self.assertEqual(update.returncode, 2, update.stdout)
+        self.assertEqual(json.loads(update.stdout)["files"], ["scripts/project.py"])
+        self.assertEqual((helper.read_bytes(), manifest.read_bytes()), before)
+        kept = run(FRAMEWORK, "update", self.project, "--keep", "scripts/project.py", "--apply")
+        self.assertEqual(kept.returncode, 0, kept.stdout)
+        self.assertEqual(helper.read_bytes(), before[0])
+        self.assertEqual(json.loads(run(FRAMEWORK, "update", self.project).stdout)["files"], [])

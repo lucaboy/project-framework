@@ -337,3 +337,23 @@ class WorkspaceTests(base.ProjectFixture):
         self.assertEqual(run(script, "doc", "--id", "pubblicita", "--published", "--apply").returncode, 2)
         self.assertIn("| Pubblicità | other | " + page + " |", json.loads(run(script, "hub").stdout)["markdown"])
         self.assertIn("Area page", (self.project / ".project/TEMPLATES.md").read_text())
+
+    def test_mixed_provider_workspace_routes_reads_and_publishes_the_selected_provider(self):
+        result = run(FRAMEWORK, "init", self.project, "--name", "Mixed", "--kind", "workspace",
+                     "--provider", "gitlab", "--tracker", "jira", "--apply")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        pipeline = (self.project / ".gitlab-ci.yml").read_text()
+        self.assertIn("scripts/project.py doctor", pipeline)
+        self.assertNotIn("scripts/project.py verify", pipeline)
+        helper = self.project / "scripts/project.py"
+        for name, url, options in [
+            ("portal", "https://github.com/example/portal", ["--provider", "github"]),
+            ("api", "https://git.example.org/team/api", []),
+        ]:
+            registration = run(helper, "repo", "--name", name, "--url", url, *options, "--apply")
+            self.assertEqual(registration.returncode, 0, registration.stdout)
+        repositories = json.loads(run(helper, "preflight").stdout)["repositories"]
+        self.assertEqual(repositories["portal"]["target"]["provider"], "github")
+        self.assertEqual(repositories["api"]["target"]["provider"], "gitlab")
+        manifest = json.loads(run(helper, "hub").stdout)["manifest"]
+        self.assertEqual(manifest["repositories"][0]["provider"], "github")

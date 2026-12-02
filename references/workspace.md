@@ -11,9 +11,18 @@ A workspace is a small coordination repository; application repositories keep in
 
 Start the agent at the workspace root for cross-repository work. When opened independently, a component cannot assume its parent workspace instructions are loaded, particularly in cloud sessions. Its short instructions and real verification entry point must be sufficient to operate safely.
 
+When starting in a folder of sibling clones, read a component’s workspace link, inspect its remote and run `git worktree list` in the relevant repository. Match the task branch and commit. If the coordination checkout is missing, read or clone its exact remote when accessible. Continue component-local work using its own instructions when it is unavailable. A containing folder or an old clone with a matching name is insufficient evidence to initialize a workspace there.
+
 ## Setup
 
-Existing clones/worktrees elsewhere stay in place. To continue their work, push and fetch the branch into `repos/`, or deliberately move the complete clone there. `repos --apply` leaves populated directories alone. Report unpushed commits rather than creating an unrelated fresh task checkout.
+For an existing sibling clone, inspect its canonical remote, current branch and uncommitted changes. When the registry path is empty, the maintainer can keep that layout by adding a linked worktree there. For example, from a workspace with the component registered as `backend`, use the actual absolute paths and an existing commit:
+
+```sh
+git -C /path/to/existing-backend worktree add --detach /path/to/workspace/repos/backend HEAD
+python3 scripts/project.py verify --repo backend=/path/to/existing-backend
+```
+
+The check runs against the original working files. The detached checkout provides the shared Git identity. Use the same selector for the checkpoint. If `repos/backend` already contains an independent clone, leave it in place and fetch the task revision there or run the component's own checks in its original checkout. Report unpublished changes at handoff.
 
 1. Follow SKILL.md with `--kind workspace`, usually `--profile generic`. Set purpose and confirmed content language. Top-level application `commands` are unused; checks belong to components.
 2. For each component establish existing/new/deferred. For new repositories suggest `<slug>-<role>` and confirm the remote destination before creation. Register real verification entry points:
@@ -22,6 +31,8 @@ Existing clones/worktrees elsewhere stay in place. To continue their work, push 
    python3 scripts/project.py repo --name backend --role "API and data" \
      --url https://github.com/ORG/REPOSITORY --commands '[["npm", "test"]]' --apply
    ```
+
+   When a component uses a different Git provider, pass its own `--provider github|bitbucket|gitlab` with its canonical URL. Preflight uses that provider for the component.
 
    Prefer an existing script or Make target to copying pipeline internals. If checks do not exist, omit them and report the gap: `verify` lists it under `not_verified`.
 3. `repos` shows status; `repos --apply` clones missing repositories using local Git credentials (`--ssh` selects SSH). `repos --update` explicitly fetches and fast-forwards clean default-branch clones; it does not switch task branches.
@@ -37,7 +48,9 @@ Existing clones/worktrees elsewhere stay in place. To continue their work, push 
 
 ## Checks and concurrent work
 
-`verify` checks configured cloned repositories; `verify --repo backend` selects one. Use `--repo backend=PATH` for its worktree and the same selector in the checkpoint. Different repositories can be verified by concurrent processes; checks for the same registered repository are exclusive within the workspace checkout. Evidence is one record per repository and may be replaced by a later worktree check. Different workspace clones do not share locks or reports.
+`verify` checks configured cloned repositories; `verify --repo backend` selects one. Use `--repo backend=PATH` for its worktree and the same selector in the checkpoint. An external worktree selector must share the Git common directory of the registered checkout. For an independent sibling clone, run its component checks there and report its branch and commit. To produce workspace proof, retrieve that revision in the registered clone or a linked worktree.
+
+Different repositories can be verified by concurrent processes; checks for the same registered repository are exclusive within the workspace checkout. Evidence is one record per repository and may be replaced by a later worktree check. Different workspace clones do not share locks or reports.
 
 Workspace CI checks only the coordination structure, not private application repositories. Each component's pipeline must execute its real checks. An empty workspace check set is not application verification.
 

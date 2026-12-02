@@ -17,3 +17,13 @@ Durable context must be saved and pushed before changing computers. Unwritten ch
 A useful request states outcome, scope and observable acceptance criteria. For a broader initiative, approve the plan before implementation. The user also decides new remote destinations, permissions, merges unless explicitly delegated, automation modes and the language of task/Confluence content. The agent suggests a language and records the confirmed choice; instructions remain English.
 
 Use the tracker for ownership/status, the hub for context/document links and PRs for changes/evidence. `python3 scripts/project.py status --text` shows the local view; it does not replace the remote tracker. Ask for actual commands/results, correct misunderstandings early, save durable decisions, and keep secrets out of chats/repositories.
+
+## Optional specialist skills
+
+Consider a suggestion at adoption, when a recurring task exposes a gap, or when the user asks. Start with the affected component and an actual task. A lockfile, build manifest or plugin entry point can confirm the technology. Check its version and existing scripts, project instructions and available skills. If those already cover the work, continue quietly.
+
+Prefer one candidate from the technology maintainer or a source the project explicitly trusts. Verify its publisher and exact source, read the instructions, and check bundled scripts, dependencies, network destinations and permissions against the intended task. Use a release or commit to identify what you reviewed. If provenance, compatibility or the benefit is unclear, omit the suggestion. Use public technology names when looking up candidates and keep private project details local.
+
+Present a short optional note alongside the result. Name the task it helps with, why the current workflow leaves a gap, the source and revision, the access it needs and whether it is already available. For example, a WordPress REST skill could help review a plugin's endpoint contract. A copy edit on the same site can proceed without it.
+
+Discovery can be read-only. Installation, activation, grants and adding a dependency to the team repository require the user's choice. An unavailable or declined suggestion never blocks delivery. Honor an opt-out across sessions in existing project preferences when the user wants it saved. Revisit a declined suggestion only on request or a material change to its relevance.
