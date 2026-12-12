@@ -4,9 +4,20 @@ The generator creates no remote resources. Empty URLs are `pending`; `link` save
 
 ## Session preflight
 
-`python3 scripts/project.py preflight --live` checks tools and writes an ignored report under `.project/local/preflight/`. When a github.com repository is configured and `gh` is available, it performs actual authenticated GETs for the identity and exact repository. It does not start login, install tools or print tokens/raw API responses. An absent CLI does not prove a desktop connector is absent.
+`python3 scripts/project.py preflight` and trusted SessionStart hooks inventory local tools and save an ignored report under `.project/local/preflight/`. Neither initiates network probes. Reuse the session ID from the hook or report. Missing verification executables appear in `tools.verification_programs.missing`. A desktop connector can be available even when a CLI is missing.
 
-Python cannot enumerate the agent's MCP/plugin tools. For `agent_check_required`, discover tools in the current client, perform actual reads, then attest only observed results:
+Select the reads needed for the next operation. For example, check a Jira project through the connector, or two registered workspace components through the GitHub CLI.
+
+```sh
+python3 scripts/project.py preflight --session ID --require jira --via connector
+python3 scripts/project.py preflight --session ID --live --require-repo backend --require-repo frontend --via cli
+```
+
+`--require repository` selects the project or coordination repository. Combine repeated `--require SERVICE` and `--require-repo NAME` for dependencies using the same route. Choose separate checks for different routes. `--live` permits authenticated GitHub CLI GETs for the selected github.com repositories and identity. Without selectors it covers all configured github.com repositories. It never logs in or installs tools.
+
+Preflight exits 2 for invalid input or missing required reads. On a valid check, `blocked` lists unmet dependencies using service names and `repository:NAME`. Without selectors, exit 0 only indicates that inventory completed. Continue work independent of blocked targets.
+
+Python cannot enumerate the agent's MCP/plugin tools. For needed `agent_checks`, discover tools in the current client, perform actual reads, then attest only observed results.
 
 | Service | Read-only probes |
 | --- | --- |
@@ -28,11 +39,11 @@ python3 scripts/preflight.py record --session ID --service jira --status verifie
   --via connector --identity ACCOUNT_ID --tool ACTUAL_TOOL_NAME --evidence "Read project APP: returned project ID"
 ```
 
-Use the report's exact `target`. For a browser observation use `--via browser --tool Chrome` and a short page or issue reference. For route-dependent work add, for example, `--require confluence --via connector` to preflight. A browser read or an older attestation without a recorded route cannot satisfy that check. The report holds the latest recorded result per target. Recheck if the route changes. Workspace components appear under `repositories`; github.com entries can be probed with gh, others via `--service repository --repo NAME`. Missing verification executables appear in `tools.verification_programs.missing`.
+Use the report's exact `target`. For a component use `--service repository --repo NAME` with its target under `repositories`. For a browser observation use `--via browser --tool Chrome` and a short page or issue reference. The report keeps the latest result per target. A browser observation or an older attestation without a route cannot satisfy `--via connector`. Recording a result can succeed while other reads remain blocked. Check `ready_for_requested_reads` or rerun the selected preflight.
 
-`verified_read` requires identity, tool and evidence. Agent attestations (`agent_readonly_probe`) are distinct from direct `gh_api` checks. Other outcomes: `auth_required`, `access_denied`, `not_found_or_denied`, `unavailable`, `network_error`, `unverified`. A 404 may conceal lack of permission; network failure is not a reason to claim login expired.
+`read_access` is true for `verified_read`, false for `access_denied`, and null when unknown, including authentication problems, network failures and ambiguous 404 responses. `verified_read` requires identity, tool and evidence. Agent attestations (`agent_readonly_probe`) are distinct from direct `gh_api` checks.
 
-Evidence is local, target/session-bound and valid for at most ten minutes. Before dependent operations rerun `preflight --live --session ID --require SERVICE`; after account changes or access errors add `--refresh`, repeat probes and record new evidence. Hooks discard earlier evidence. OAuth may require user interaction. Do not create dummy tickets/pages/commits to test access.
+Evidence is local to this session and configuration for at most ten minutes. After an access error, use `--refresh` on affected targets, repeat probes and record new evidence. After an account change, run `preflight --session ID --refresh` without selectors to clear all previous observations. OAuth may require user interaction. Do not create dummy tickets, pages or commits to test access.
 
 A successful read does not prove write permission. Check exposed permissions/scopes for the authorized action; otherwise report write access as unverified and handle its actual result. Hooks are neither a security boundary nor guaranteed active from configuration files alone.
 

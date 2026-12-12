@@ -80,6 +80,7 @@ class WorkspaceTests(base.ProjectFixture):
         result = run(self.script, "verify")
         self.assertEqual(result.returncode, 0, result.stdout)
         value = json.loads(result.stdout)
+        self.assertEqual(value["status"], "partial")
         self.assertEqual(sorted(value["verified_now"]), ["backend", "frontend"])
         self.assertEqual(value["not_verified"], {"docs-site": "commands not configured"})
         self.assertEqual(self.checkpoint("--repo", "backend", "--repo", "frontend").returncode, 0)
@@ -117,6 +118,56 @@ class WorkspaceTests(base.ProjectFixture):
         self.assertEqual((self.project / "repos/backend/app.py").read_text(), "value = 9\n")
         self.assertEqual((self.project / "repos/frontend/app.py").read_text(), "lavoro in corso\n")
 
+    def test_partial_run_never_claims_to_have_verified_a_missing_component(self):
+        self.workspace()
+        self.assertEqual(self.remotes("backend", "frontend").returncode, 0)
+        (self.project / "repos/frontend").rename(self.base / "other-checkout")
+        result = run(self.script, "verify")
+        report = json.loads(result.stdout)
+        self.assertEqual((result.returncode, report["status"]), (2, "partial"))
+        self.assertEqual(report["not_verified"], {"frontend": "not cloned"})
+        self.assertEqual(report["verified_now"], ["backend"])
+        self.assertEqual(self.checkpoint("--repo", "backend").returncode, 0)
+        self.assertEqual(self.checkpoint("--repo", "frontend").returncode, 2)
+        selected = run(self.script, "verify", "--repo", "backend")
+        self.assertEqual((selected.returncode, json.loads(selected.stdout)["status"]), (0, "passed"))
+
+    def test_explicitly_requested_component_without_checks_is_not_counted_as_tested(self):
+        self.workspace()
+        self.assertEqual(self.remotes("backend", "frontend").returncode, 0)
+        run(self.script, "repo", "--name", "frontend", "--commands", "[]", "--apply")
+        result = run(self.script, "verify", "--repo", "frontend", "--repo", "backend")
+        report = json.loads(result.stdout)
+        self.assertEqual((result.returncode, report["status"]), (2, "partial"))
+        self.assertEqual(report["verified_now"], ["backend"])
+        self.assertEqual(report["not_verified"], {"frontend": "commands not configured"})
+        self.assertEqual(self.checkpoint("--repo", "frontend").returncode, 2)
+
+    def test_only_the_tested_worktree_can_attest_even_when_two_trees_are_identical(self):
+        self.workspace()
+        self.assertEqual(self.remotes("backend").returncode, 0)
+        alternate = self.base / "other-checkout"
+        self.git(self.project / "repos/backend", "worktree", "add", "-q", "-b", "PC-1", str(alternate))
+        selector = f"backend={alternate}"
+        self.assertEqual(run(self.script, "verify", "--repo", selector).returncode, 0)
+        self.assertEqual(self.checkpoint("--repo", "backend").returncode, 2)
+        self.assertEqual(self.checkpoint("--repo", selector).returncode, 0)
+        item = json.loads(run(self.script, "status").stdout)["repositories"][0]
+        self.assertEqual(item["verified_revision"]["git_branch"], "PC-1")
+        self.assertEqual(item["branch"], "main")
+        public = json.loads((self.project / "docs/tasks/PC-1.json").read_text())["verification"]["backend"]
+        private = json.loads((self.project / ".project/local/verification.json").read_text())["repositories"]["backend"]
+        self.assertEqual(public["scope"], private["scope"])
+        self.assertEqual(public["revision"], private["revision"])
+        self.assertEqual(public["checks"], [{"returncode": 0}])
+        self.assertNotIn("path", public)
+        self.assertEqual(private["path"], str(alternate.resolve()))
+        self.assertEqual(private["checks"][0]["argv"], PASS)
+        self.assertNotIn("checkout_id", public)
+        self.git(self.project / "repos/backend", "worktree", "move", str(alternate), str(self.base / "moved"))
+        self.git(self.project / "repos/backend", "worktree", "add", "-q", "--detach", str(alternate))
+        self.assertEqual(self.checkpoint("--repo", selector).returncode, 2)
+
     def test_a_worktree_of_a_repository_is_verified_where_the_agent_works(self):
         self.workspace()
         self.assertEqual(self.remotes("backend").returncode, 0)
@@ -130,7 +181,9 @@ class WorkspaceTests(base.ProjectFixture):
         self.assertEqual(self.checkpoint("--repo", "backend").returncode, 2)
         state = json.loads(run(self.script, "status").stdout)["repositories"][0]
         self.assertEqual((state["verification"], state["verified_in"]), ("passed", str(worktree.resolve())))
-        self.assertIn("verification passed in worktree", run(self.script, "status", "--text").stdout)
+        text = run(self.script, "status", "--text").stdout
+        self.assertIn("verification passed in worktree", text)
+        self.assertIn("+ local changes", text)
         self.assertEqual(run(self.script, "verify", "--repo", "unknown").returncode, 2)
 
     def test_application_repository_gets_short_instructions_that_point_to_the_workspace(self):

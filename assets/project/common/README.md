@@ -10,7 +10,7 @@ Project methodology configured with `project-framework` @@VERSION@@: establish i
 4. Reuse the agreed planning format. If selecting OpenSpec, preview `python3 scripts/project.py openspec`, then add `--apply`. Plans can use other formats without installing it.
 5. Run `python3 scripts/project.py doctor` and `python3 scripts/project.py verify`. Set integration links using `.project/INTEGRATIONS.md`.
 
-At chat startup run `project.py preflight --live`. SessionStart hooks do this where supported and trusted; AGENTS.md requires the agent fallback. Complete MCP/plugin probes in the client with the current session ID.
+Trusted SessionStart hooks inventory local tools. For external operations, select the required services or components in `project.py preflight` and follow `.project/INTEGRATIONS.md` for checks in the current client.
 
 Python >=3.10 is required; on Windows use `python` or `py -3` if `python3` is absent. Bundled shell hooks require a compatible shell (such as Git Bash on Windows) and actual client support; otherwise run preflight manually. OpenSpec @@OPENSPEC@@ needs Node >=22.12.0 and npm and installs only under ignored project-local paths. Run its workflows via `python3 scripts/project.py spec <arguments>`; restore the CLI with `openspec --apply` on a new computer when needed.
 

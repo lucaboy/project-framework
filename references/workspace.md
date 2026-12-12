@@ -11,7 +11,7 @@ A workspace is a small coordination repository; application repositories keep in
 
 Start the agent at the workspace root for cross-repository work. When opened independently, a component cannot assume its parent workspace instructions are loaded, particularly in cloud sessions. Its short instructions and real verification entry point must be sufficient to operate safely.
 
-When starting in a folder of sibling clones, read a component’s workspace link, inspect its remote and run `git worktree list` in the relevant repository. Match the task branch and commit. If the coordination checkout is missing, read or clone its exact remote when accessible. Continue component-local work using its own instructions when it is unavailable. A containing folder or an old clone with a matching name is insufficient evidence to initialize a workspace there.
+When starting in a folder of sibling clones, follow [the checkout comparison](resume.md#find-the-right-checkout). Read each relevant component's workspace link, confirm the remote and match the task branch and commit. When the coordination checkout is missing, read or clone its exact remote when accessible. Continue component-local work using its own instructions when it is unavailable. Avoid initializing a replacement workspace in the parent folder. A missing coordination repository does not prevent component tests or a local handoff.
 
 ## Setup
 
@@ -35,7 +35,7 @@ The check runs against the original working files. The detached checkout provide
    When a component uses a different Git provider, pass its own `--provider github|bitbucket|gitlab` with its canonical URL. Preflight uses that provider for the component.
 
    Prefer an existing script or Make target to copying pipeline internals. If checks do not exist, omit them and report the gap: `verify` lists it under `not_verified`.
-3. `repos` shows status; `repos --apply` clones missing repositories using local Git credentials (`--ssh` selects SSH). `repos --update` explicitly fetches and fast-forwards clean default-branch clones; it does not switch task branches.
+3. `repos` shows status. `repos --apply` clones missing repositories using local Git credentials (`--ssh` selects SSH). `repos --update` fetches only for clean default-branch checkouts with a matching upstream and fast-forwards to the fetched commit. Inspect `updates`, `missing` and `clone_attempts`. Intentionally skipped checkouts can yield `partial` with exit 0. Failed operations return 1. A local `synced` inventory alone cannot establish remote freshness.
 4. Add short instructions to each component on a task branch. When the tracker is unavailable, `chore/project-standard` can be a temporary setup branch; otherwise use the issue key:
 
    ```sh
@@ -50,11 +50,15 @@ The check runs against the original working files. The detached checkout provide
 
 `verify` checks configured cloned repositories; `verify --repo backend` selects one. Use `--repo backend=PATH` for its worktree and the same selector in the checkpoint. An external worktree selector must share the Git common directory of the registered checkout. For an independent sibling clone, run its component checks there and report its branch and commit. To produce workspace proof, retrieve that revision in the registered clone or a linked worktree.
 
-Different repositories can be verified by concurrent processes; checks for the same registered repository are exclusive within the workspace checkout. Evidence is one record per repository and may be replaced by a later worktree check. Different workspace clones do not share locks or reports.
+If a URL is registered, verification, checkpoints and updates compare the branch's declared Git remote (falling back to origin when unset) with the registered host and namespace. Standard HTTPS and SSH forms and a trailing `.git` are equivalent. Local Git transport rewrites are outside this comparison. For aliases, custom ports or intentional forks, verify the relationship before using component-local checks. Preserve the registry and other users' remotes.
+
+Assign distinct write scopes and one integrator for shared contracts, migrations, generated files, release order and task updates. Share the base, acceptance check and allowed actions with each writer. Separate worktrees still share external services, ports and data. Concurrent checks on different repositories are supported. Within one workspace checkout, each component has one verification lock and one retained proof. Other clones have independent reports.
+
+At handoff collect each branch, commit, remaining edits, result, failed or skipped checks and next action. When reports disagree, compare component revisions, commands, environments and timestamps. Recheck the intended revision when evidence is missing. Test the combined flow after integrating dependent changes.
 
 Workspace CI checks only the coordination structure, not private application repositories. Each component's pipeline must execute its real checks. An empty workspace check set is not application verification.
 
-When updating several target branches, fetch their current tips and compare the proposed change against each target. If a branch has advanced, preserve its new commits and keep unrelated application changes out of the other branches. Use the repository’s pull request process for protected targets. Report the destination, review status and resulting commit for each branch.
+When updating several target branches, confirm their current tips and compare the proposed change against each target. Preserve advances and keep unrelated application changes out of other branches. Use the project's PR process for protected targets. Record each destination, review status and resulting commit. After a framework rollout, read back the manifest and instructions on each destination. A pending upgrade branch may already be behind the integration branch.
 
 Before merging across repositories, identify shared deployment targets, databases, locks and operational jobs. Independent repository pipelines do not imply independent releases. Record the delivery order and, when the target permits only one operation, wait for each release to finish before triggering the next. If a retry still finds the target occupied, inspect the actual owner or hand off the blocker; do not remove locks or repeatedly rerun unchanged jobs. Record merge, validation and deployment outcomes separately.
 

@@ -32,6 +32,12 @@ Hook configuration is not proof of activation. Check support and trust in the ac
 
 Remote publication is an agent/client operation, not a Python helper capability. A successful read does not prove write permission. Confluence formats, app extensions and attachment behavior must be checked at the destination; no bidirectional document or diagram synchronization is provided.
 
+## Workflow review
+
+[Git status porcelain](https://git-scm.com/docs/git-status) and [Git worktree output](https://git-scm.com/docs/git-worktree) define the local observations used in checkout comparisons. Local tracking refs can be stale. [Git merge](https://git-scm.com/docs/git-merge) documents fast-forward and ignored-file behavior.
+
+The [OpenAI Agents SDK review workflow](https://github.com/openai/openai-agents-python/blob/main/.agents/skills/implementation-final-review/SKILL.md) illustrates matching review depth to impact and checking the final diff. A [Reddit discussion of handoffs](https://www.reddit.com/r/AI_Agents/comments/1y0tdak/i_run_several_coding_agents_in_parallel_on_one/) and [Ravin Perera's worktree exercise on Medium](https://ravin-perera.medium.com/building-a-multi-agent-coding-workspace-with-forge-2bbe2b2ea93d) supplied examples of missing context, shared resources and coordination costs. These practitioner accounts inform test scenarios. The package does not require their tooling, schedules or team structure.
+
 ## Optional planning integration
 
 [OpenSpec](https://github.com/Fission-AI/OpenSpec) is an optional local dependency, pinned to [2.0.0](https://www.npmjs.com/package/@fission-ai/openspec/v/2.0.0). Its package and transitive dependencies are recorded in `assets/project/common/.project/tooling/package-lock.json`. Setup uses [npm ci](https://docs.npmjs.com/cli/v11/commands/npm-ci) with lifecycle scripts disabled. No installed OpenSpec implementation is included in the release archive.

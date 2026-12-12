@@ -52,6 +52,12 @@ class PluginPackageTests(unittest.TestCase):
                     subprocess.run(init, check=True, capture_output=True)
                     self.assertFalse(project.exists())
                     subprocess.run([*init, "--apply"], check=True, capture_output=True)
+                    inspected = subprocess.run([sys.executable, str(generator), "inspect", str(project)],
+                                               check=True, capture_output=True)
+                    report = json.loads(inspected.stdout)
+                    self.assertEqual(report["status"], "inspected")
+                    self.assertEqual(report["skill_version"], version)
+                    self.assertEqual(report["checkouts"][0]["working_template"]["version"], version)
                     for name in ("AGENTS.md", "CLAUDE.md", ".gitignore", ".codex/hooks.json",
                                  ".claude/settings.json", ".github/workflows/ci.yml"):
                         self.assertTrue((project / name).is_file(), name)

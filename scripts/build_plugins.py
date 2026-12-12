@@ -16,7 +16,7 @@ NAME = "project-framework"
 SKILL_ROOT = f"skills/{NAME}"
 SKILL_FILES = (
     "SKILL.md", "VERSION", "VALIDATION.md", "agents/openai.yaml",
-    "scripts/adoption.py", "scripts/framework.py",
+    "scripts/adoption.py", "scripts/framework.py", "scripts/inspection.py",
 )
 
 

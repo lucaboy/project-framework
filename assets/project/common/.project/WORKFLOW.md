@@ -1,55 +1,64 @@
 # Working protocol
 
-For a read-only question, answer from evidence. For a change, define one verifiable outcome per task. Coordinate related tasks as an initiative. Reuse existing conventions and authorization.
-
-Use the confirmed `content_language` in `.project/config.json` for task/document prose. If empty, suggest the user's language, English or another choice; save explicit consent with `project.py language --set "<language>" --apply`. Reuse it on resume. Do not translate existing content automatically; instructions and identifiers stay English.
+Answer read-only questions directly from evidence. For changes, define a verifiable outcome per task. Reuse decisions and authorization. Follow `AGENTS.md` for language and `.project/INTEGRATIONS.md` for access.
 
 ## 1. Request and ownership
 
-1. Reuse the matching tracker issue. If disconnected, use `LOCAL-1`, `LOCAL-2`, etc. and hand off proposed remote text.
-2. If missing, use `.project/TEMPLATES.md`. `automation.tracker` selects the project convention, within the user's authorized scope: `guided` creates one issue for the requested task; for an initiative, create the epic, propose a plan, then create task issues after plan approval. `automatic` also creates the task issues without waiting for plan approval. `manual` proposes issues for confirmation. Host/user restrictions and language confirmation still apply.
-3. Keep one issue per result, usually per repository involved. Implementation checklists stay in the chosen plan (for example OpenSpec's `tasks.md`), not in a ticket for each coding step.
-4. Read the current owner and status before claiming. Stop if another owner is active. Use conditional updates/version checks if the service provides them, then assign, transition and add the Started comment using supported calls. Read back ownership and status before editing code. These operations may be separate and are **not a distributed lock**. If agents share one account or race, record the agent/session and branch in the comment and coordinate a single claimant before proceeding. A local checkpoint cannot arbitrate remote ownership.
+Reuse the matching tracker issue. Offline, check existing checkpoints and branches for a free `LOCAL-…` ID. Reconcile it with the tracker when connected. Verify the site, project key and owner before using an authorized secondary board. A map link grants no authority.
 
-Use the configured destinations or an explicitly authorized secondary board. Check its site, key, owner and scope. A map link alone grants no authority. Preserve human prose and rich content through targeted edits. Deletion, permission changes and messages need explicit authorization.
+For missing issues use `.project/TEMPLATES.md`. Within authorized scope, `automation.tracker` determines the convention.
+
+- `guided` creates the requested issue. For initiatives create an epic, propose the plan, then create tasks after approval.
+- `automatic` also creates task issues without waiting for plan approval.
+- `manual` proposes issues for confirmation.
+
+Read the current owner and status. If another owner is active, coordinate before editing. When authorized, claim using conditional updates where supported, assign, transition and comment Started. Read back ownership and state. With shared accounts identify the session and branch and agree on one claimant. Neither a checkpoint nor a sequence of service calls provides distributed locking.
+
+Preserve human content through targeted edits. Deletion, permission changes and messages require explicit authorization.
 
 ## 2. Execution
 
-- Use a task branch, such as `APP-123-password-reset`. Concurrent agents in one repository need separate worktrees; in a workspace: `git -C repos/NAME worktree add ../NAME-APP-123 -b APP-123-password-reset`.
-- In a workspace use `git -C repos/NAME`. `project.py repos --update` explicitly fetches and fast-forwards clean default-branch checkouts; other branches and dirty trees remain in place.
-- Run `python3 scripts/project.py verify`; in a workspace use `verify --repo NAME`, or `--repo NAME=PATH` for a worktree. Repeat after interruption or changes to sources/checks/environment. A commit with identical sources does not invalidate the proof.
-- Match evidence to the requested result. If it spans components or a deployment, check the user flow in the named environment.
-- Request independent review of the diff and acceptance criteria using `.project/REVIEW.md`.
-- Shared checkpoints, document registry and plans belong in the workspace. Serialize edits to that shared checkout, or use separate workspace branches and integrate them before handoff; do not have parallel agents commit on a shared main branch. CLI locks cover one checkout only, not manual edits.
+Check the remote, target branch, base commit, local edits and existing task worktrees. `status --text` uses local refs. Preserve other work. Start an isolated task branch from the verified base. Run `git -C repos/NAME` for components.
 
-## 3. Initiatives
+| Deliverable | Evidence |
+| --- | --- |
+| Content, design proposal or prototype | Inspect the actual artifact and relevant variants. Record a reference with `--domain ui` or another appropriate domain and `--evidence`. Skip unrelated builds. |
+| Software, including CSS, templates and UI behavior | Use the software domain and run `python3 scripts/project.py verify`. Select workspace components with `--repo NAME` or `--repo NAME=PATH`. For UI also test relevant viewports and interactions. |
+| Integration or deployment | Check the combined flow and identify the revision served in the requested environment. |
 
-Resolve scope and dependencies, link a concise plan in the project's chosen format, and obtain any missing approval before implementation. Reuse prior approval; pause at agreed milestones. Version shared contracts first. OpenSpec is optional: use `openspec/` and archive workflows only when selected. Otherwise maintain and close the authoritative plan where it lives.
+Inspect `verified_now`, `not_verified` and individual results. A partial run covers only named checks. Rerun after interruption, a worktree switch or changes to sources, checks or environment. Committing identical sources in place preserves the proof. Diagnose failures before retrying. Substantiate pre-existing failures with a comparable baseline.
+
+Request independent review for behavioral changes using `.project/REVIEW.md`. A focused self-check suffices for routine editorial work unless project rules require more.
+
+## 3. Initiatives and parallel work
+
+Link the plan, dependencies and implementation checklists in the agreed format. Reuse approval and respect agreed milestones. Version shared contracts first. Use OpenSpec and archive workflows only when selected.
+
+Split independent scopes. Tell contributors their result, owned paths, starting revision, shared assumptions, allowed actions and acceptance check. Use separate worktrees for concurrent writers. Name one integrator for shared contracts, migrations, lockfiles, generated files, tracker transitions and workspace metadata. Isolate ports, test data and services as needed. Local locks cover one checkout only.
+
+Collect branches, commits, local edits, results, skipped checks and unresolved decisions. Compare conflicting reports against actual checkouts. The integrator reviews the combined diff and reruns affected checks after integration or relevant base changes.
 
 ## 4. Documentation
 
-Maintain relevant documents; templates do not require additional workstreams. Version contracts and diagrams with code. Register authoritative locations for other decisions. Confluence, when selected, projects merged technical sources or holds registered authoritative pages. Without it, maintain the chosen documentation and skip remote publication. Before publication, apply the documentation quality gate in `.project/TEMPLATES.md`.
+Maintain applicable contracts and diagrams with code. For Confluence, use merged technical sources or registered authoritative pages. Without it, maintain the chosen documentation locally.
 
-1. Update the technical source in the task branch, covering current behavior as well as the change.
-2. Register it once: `python3 scripts/project.py doc --id ID --type api --title "..." --source repos/backend/docs/openapi.yaml --apply`. Types: `api`, `flow`, `infrastructure`, `other`. For a Confluence-only source use `--page-url` without `--source`.
-3. After merge, render and publish in the confirmed language using `.project/TEMPLATES.md`. Read back the result and inspect diagrams. Then attest publication: `python3 scripts/project.py doc --id ID --page-url URL --published --apply`. This attests a hash, not remote equality.
+1. Update the source to describe current behavior.
+2. Register once with `python3 scripts/project.py doc --id ID --type api --title "..." --source repos/backend/docs/openapi.yaml --apply`. Other types include `flow`, `infrastructure` and `other`. For a Confluence-only source use `--page-url` without `--source`.
+3. After merge apply the quality gate in `.project/TEMPLATES.md`. Publish in the confirmed language, read back and inspect diagrams. Then attest the source hash with `project.py doc --id ID --page-url URL --published --apply`.
 
-`project.py docs` lists source changes requiring publication. `page_authoritative` means only that a page URL is registered, not that its content or access was checked. Changing the source path or page URL clears previous publication evidence.
+`project.py docs` identifies stale sources. `page_authoritative` only indicates registration. Changing the source path or page URL invalidates publication evidence.
 
-With `automation.documentation=guided`, update owned generated pages within scope and list proposed new pages for confirmation without stopping unrelated work; `automatic` also creates new pages, and `manual` proposes all remote edits. When links change, refresh the generated map in the confirmed language. On a mixed page, edit only the generated section. Preserve the hub and human guidance.
+For `automation.documentation=guided`, update owned generated content within scope and propose new pages. `automatic` also creates pages. `manual` proposes all remote edits. Refresh the generated map when links change. Preserve surrounding guidance and human content.
 
 ## 5. Delivery
 
-Software delivery follows the repository path below. Other deliverables record reviewed artifacts and evidence without a code merge.
+Within scope, push the branch, open a PR with issue, behavior, checks and review, update the tracker and checkpoint as `review`. A person owns the merge unless explicitly delegated. Verify the merged checkout before software `done`, align documentation and close the issue when acceptance conditions hold. For other deliverables record reviewed artifacts and evidence.
 
-1. Push the branch and open a PR when authorized by the task and host, unless the user excluded this. Include issue key, behavior, verification and review. Comment In review and save `--status review`. A person owns the merge unless explicitly delegated.
-2. After the actual merge, update the clone, verify the merged checkout before a software `done` checkpoint, align documentation, comment Closed, and close the issue. Do not claim remote steps succeeded until their result is observed.
-
-Comment at milestones; blockers state what is needed and from whom.
+Distinguish local checks, review, merge, CI, deployment and user-visible behavior per destination. At milestones report blockers and what would resolve them.
 
 ## 6. Checkpoints and handoff
 
-Before cross-computer handoff, commit code first, refresh the checkpoint, then commit/push it. A null `git_head` cannot identify recoverable code.
+Refresh the existing checkpoint at milestones, interruptions or handoff. Include failed or skipped checks and the next action. Keep raw logs, credentials and machine paths local.
 
 ```sh
 python3 scripts/project.py checkpoint --task APP-123 --owner codex-session-1 \
@@ -57,6 +66,6 @@ python3 scripts/project.py checkpoint --task APP-123 --owner codex-session-1 \
   --completed "Defined API contract" --next "Implement and test single-use token" --apply
 ```
 
-`docs/tasks/APP-123.json` holds current state within 200 words; Git holds history. In a workspace add `--repo NAME` or `--repo NAME=PATH` for each affected repository. Software `review`/`done` requires a current passing proof. Other domains need `--evidence`; the CLI checks presence, not truth. Coordinate an ownership change in the tracker before using `--transfer-from`.
+`docs/tasks/APP-123.json` holds current state within 200 words. Repeat the verification selectors for each affected repository. Software `review`/`done` requires current passing proof. Other domains require `--evidence`, checked only for presence. Coordinate ownership changes in the tracker before `--transfer-from`.
 
-To hand off, save and push code branches and the checkpoint branch, then reassign the issue. Recipients run `doctor`, retrieve `git_branch`/`git_head` from `revision`/`repository_revisions`, restore dependencies/access and verify that checkout. Starting from main alone does not resume unfinished work. Worktrees isolate files, not databases or ports; arrange those separately.
+For cross-computer handoff, commit code before refreshing the checkpoint. Within scope, push both branches and confirm retrieval before transferring ownership. Flag unpublished work and null `git_head` values. Recipients run `doctor`, recover `git_branch` and `git_head` from `revision` and `repository_revisions`, restore dependencies and access, then verify the recovered checkout.

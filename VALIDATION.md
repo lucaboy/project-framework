@@ -1,5 +1,15 @@
 # Release validation
 
+## Version 1.3.0 — local validation, 2026-12-12
+
+The full macOS arm64 suite passed with Python 3.14.6 and Git 2.54.0 (155 tests). Coverage includes divergent and ambiguous refs, incomplete local history and objects, sibling checkouts, untracked checkpoint collisions, explicit component coverage, replacement worktrees, ignored file conflicts, local squash preferences, Git remote identity, scoped preflight and redacted checkpoint proofs. The package tests extracted both plugin variants and exercised initialization, local inspection, doctor and verification.
+
+In an independent offline resume exercise an agent selected the intended task among two similarly named branches, verified a local CSS edit, identified an untracked checkpoint collision in the original checkout and kept visual acceptance open. The project lacked a runnable screen for the requested viewport. Independent review also reproduced partial-clone and update failures that are now covered by regression tests.
+
+Field observations compared three project layouts, selected task histories and locally cached tracking refs. A second inspection caught an ongoing rollout. Disposable copies of managed files from ten component targets accepted the update with no further changes on a repeat preview. Two customized workspace targets reported conflicts in two and five files respectively. Applying the conflicting plans to the copies left all original files unchanged. Projects, trackers and deployment environments were left untouched by this review.
+
+The field exercise tested managed files and manifests only. Existing custom adapters need project-specific integration tests. Local refs can be stale. Remote identity checks compare declared URLs before local transport rewrites. GitHub CLI responses were simulated in tests. No hosted CI, production deployment, trusted interactive hooks or remote service writes were validated for 1.3.0. Older client and platform results below are historical.
+
 ## Version 1.2.0 — release and adoption checks, 2026-12-02
 
 The complete suite passed on macOS with Python 3.14 (128 tests). GitLab adoption preserved an existing pipeline and a self-managed subgroup URL. A simulated pre-1.2 GitLab adapter retained its custom runtime through conflict resolution and a second update. A mixed-provider workspace used the component's own provider. Session tests distinguished browser, connector and older unscoped evidence. The [release commit workflow](https://github.com/lucaboy/project-framework/actions/runs/46916698891) passed all four jobs, covering the full suite on Linux and macOS and the Windows core subset.

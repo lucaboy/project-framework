@@ -1,6 +1,6 @@
 # Review criteria
 
-The reviewer did not write the change and does not need the original chat. Supply the actual diff (including uncommitted changes when present), its base commit, and acceptance criteria from the issue or plan. The reviewer may read files but must not modify them.
+Use an independent reviewer for changes to behavior, contracts, releases or shared state. Give the reviewer the request, acceptance criteria, base and tested revisions, complete diff (including new files and local changes), and check results. Leave conclusions open. The reviewer reads without editing. If unavailable, identify the limits of self-review.
 
 Check, in order:
 
@@ -10,4 +10,4 @@ Check, in order:
 4. Secrets or personal data accidentally included in code or logs.
 5. Required API, flow or infrastructure documentation changes.
 
-Report concrete correctness risks with file, line and practical consequence. Do not invent a target number of findings or request unrelated style changes. If none are found, say so. Summarize the result in the PR, including any limits of the review.
+Report the scope reviewed, concrete correctness risks with file, line and consequence, and remaining uncertainty. If none are found, say so. Avoid unrelated style changes. After fixes or a base change, compare the final diff with the reviewed content. Repeat affected checks and review any changed behavior or dependencies. Summarize the result and limits in the PR.

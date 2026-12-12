@@ -238,3 +238,57 @@ class ReleaseTests(base.ProjectFixture):
         head = subprocess.check_output(['git', '-C', str(self.project), 'rev-parse', 'HEAD'], text=True).strip()
         self.assertEqual(after['checkpoint']['revision']['git_head'], head)
         self.assertEqual(after['warnings'], [])
+
+    def test_status_distinguishes_uncommitted_checkpoints_from_the_upstream_commit_gap(self):
+        script = self.create()
+        self.commit()
+        subprocess.run(["git", "-C", str(self.project), "branch", "integration"], check=True)
+        subprocess.run(["git", "-C", str(self.project), "branch", "--set-upstream-to=integration"],
+                       capture_output=True, check=True)
+        (self.project / "app.py").write_text("value = 1")
+        self.commit()
+        result = base.run(script, "checkpoint", "--task", "DOC-1", "--domain", "other", "--status", "done",
+                          "--evidence", "docs/PRODUCT.md", "--owner", "writer", "--summary", "Notes", "--apply")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        data = json.loads(base.run(script, "status").stdout)
+        self.assertEqual(data["open_tasks"], [])
+        state = data["checkout"]
+        self.assertEqual((state["upstream"], state["ahead"], state["behind"]), ("integration", 1, 0))
+        self.assertEqual(state["uncommitted_checkpoints"], 1)
+        self.assertTrue(state["dirty"])
+        self.assertIn("Uncommitted checkpoint paths: 1", base.run(script, "status", "--text").stdout)
+
+    def test_dirty_single_project_proof_keeps_machine_data_local(self):
+        script = self.create()
+        self.set_commands([[sys.executable, "-c", "pass", str(self.project.resolve())]])
+        self.commit()
+        subprocess.run(["git", "-C", str(self.project), "config", "status.showUntrackedFiles", "no"], check=True)
+        (self.project / "app.py").write_text("value = 2")
+        self.assertEqual(base.run(script, "verify").returncode, 0)
+        result = base.run(script, "checkpoint", "--task", "APP-1", "--owner", "developer",
+                          "--summary", "Try new value", "--status", "review", "--apply")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertTrue(json.loads(result.stdout)["warnings"])
+        saved = (self.project / "docs/tasks/APP-1.json").read_text()
+        self.assertNotIn(str(self.project.resolve()), saved)
+        proof = json.loads(saved)["verification"]
+        self.assertEqual(proof["checks"], [{"returncode": 0}])
+        self.assertTrue(proof["revision"]["working_tree_dirty"])
+        self.assertIn("+ local changes", base.run(script, "status", "--text").stdout)
+        self.assertNotIn("path", proof)
+
+    def test_status_omits_unreliable_tracking_counts_in_a_shallow_clone(self):
+        self.create()
+        self.commit()
+        subprocess.run(["git", "-C", str(self.project), "branch", "old"], check=True)
+        (self.project / "app.py").write_text("value = 1")
+        self.commit()
+        shallow = self.base / "copy"
+        subprocess.run(["git", "clone", "-q", "--depth=1", "--no-single-branch",
+                        self.project.as_uri(), str(shallow)], check=True)
+        subprocess.run(["git", "-C", str(shallow), "branch", "--set-upstream-to=origin/old"],
+                       capture_output=True, check=True)
+        state = json.loads(base.run(shallow / "scripts/project.py", "status").stdout)["checkout"]
+        self.assertTrue(state["history_incomplete"])
+        self.assertNotIn("behind", state)
+        self.assertNotIn("ahead", state)

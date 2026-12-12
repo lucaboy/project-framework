@@ -583,6 +583,10 @@ def update_warnings(root, changing_templates):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="action", required=True)
+    probe = sub.add_parser("inspect", help="Compare local checkouts, templates and checkpoints without fetching.")
+    probe.add_argument("destination", type=Path)
+    probe.add_argument("--target", help="Local ref to compare, e.g. origin/develop. Defaults to the tracked upstream.")
+    probe.add_argument("--task", help="Highlight worktrees and checkpoint paths for this exact task ID.")
     create = sub.add_parser("init", help="Plan or create a project.")
     create.add_argument("destination", type=Path)
     create.add_argument("--name", required=True)
@@ -609,6 +613,11 @@ def main():
     if args.destination.is_symlink():
         raise Problem("Destination cannot be a symbolic link.")
     root = args.destination.expanduser().resolve()
+    if args.action == "inspect":
+        import inspection
+        report = inspection.inspect(root, VERSION, args.target, args.task)
+        emit(report)
+        return 0 if report["status"] == "inspected" else 2
     if root == PACKAGE or PACKAGE in root.parents:
         raise Problem("Generate the project outside the skill directory.")
     if root.exists() and not root.is_dir():

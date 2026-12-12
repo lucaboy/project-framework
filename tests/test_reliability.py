@@ -82,8 +82,10 @@ class ReliabilityTests(base.ProjectFixture):
     def test_timeout_repository_and_runner_changes_invalidate_success(self):
         self.workspace(); self.remotes("backend")
         config = self.project / ".project/config.json"
+        original = config.read_text()
         for change in ("timeout", "repository", "runner"):
             with self.subTest(change=change):
+                config.write_text(original)
                 self.assertEqual(base.run(self.script, "verify").returncode, 0)
                 value = json.loads(config.read_text())
                 if change == "timeout":

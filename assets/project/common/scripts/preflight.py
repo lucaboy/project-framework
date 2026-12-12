@@ -139,6 +139,11 @@ def failure(code, text):
     return "unverified"
 
 
+def read_access(status):
+    """Only a successful read or an explicit denial settles the access question."""
+    return {"verified_read": True, "access_denied": False}.get(status)
+
+
 def github_probe(target):
     """CLI fallback only for github.com; other hosts are delegated to the client."""
     parsed = urlsplit(target["url"])
@@ -147,31 +152,37 @@ def github_probe(target):
         return None
     if not shutil.which("gh"):
         return None
+
+    def problem(status, identity=None):
+        return {"status": status, "source": "gh_api", "identity": identity,
+                "read_access": read_access(status), "write_access": "unverified"}
+
     # One identity call per run, however many repositories are probed.
+    if "error" in IDENTITY:
+        return IDENTITY["error"].copy()
     identity = IDENTITY.get("login")
     if identity is None:
         code, output, error = run(["gh", "api", "--hostname", "github.com", "user", "--jq", ".login"])
-        if code:
-            return {"status": failure(code, output + error), "source": "gh_api", "identity": None,
-                    "read_access": False, "write_access": "unverified"}
         identity = output.strip()
-    if not re.fullmatch(r"[A-Za-z0-9_\[\]-]{1,100}", identity):
-        return {"status": "unverified", "source": "gh_api", "identity": None,
-                "read_access": False, "write_access": "unverified"}
+        if code or not re.fullmatch(r"[A-Za-z0-9_\[\]-]{1,100}", identity):
+            reason = failure(code, output + error) if code else "unverified"
+            status = reason if reason in ("auth_required", "network_error") else "unverified"
+            IDENTITY["error"] = {**problem(status), "identity_status": reason}
+            return IDENTITY["error"].copy()
     IDENTITY["login"] = identity
     code, output, error = run(["gh", "api", "--hostname", "github.com", "repos/" + path,
                                "--jq", '{name: .full_name, permissions: .permissions}'])
     if code:
-        return {"status": failure(code, output + error), "source": "gh_api", "identity": identity,
-                "read_access": False, "write_access": "unverified"}
+        return problem(failure(code, output + error), identity)
     try:
         repository = json.loads(output)
-        if repository["name"].lower() != path.lower():
+        if not isinstance(repository["name"], str) or repository["name"].lower() != path.lower():
             raise ValueError("Unexpected repository")
         permissions = repository.get("permissions") or {}
+        if not isinstance(permissions, dict):
+            raise ValueError("Unexpected permissions")
     except (ValueError, KeyError, TypeError):
-        return {"status": "unverified", "source": "gh_api", "identity": identity,
-                "read_access": False, "write_access": "unverified"}
+        return problem("unverified", identity)
     return {"status": "verified_read", "source": "gh_api", "identity": identity,
             "read_access": True, "write_access": "reported_allowed" if permissions.get("push") is True else "unverified",
             "evidence": "GET /user + GET /repos/" + path,
@@ -236,70 +247,72 @@ def fresh(item):
         return False
 
 
+def local_result(target, configured_target=True):
+    return {"target": target, "status": "agent_check_required" if configured_target else "not_configured",
+            "source": "local_configuration", "read_access": None, "write_access": "unverified"}
+
+
 def update_readiness(report):
-    """Use the same route and freshness rules after a local check and a client attestation."""
-    services = report["services"]
+    """Apply the same freshness and route rules after checks and individual attestations."""
+    items = dict(report["services"])
+    items.update(("repository:" + name, item) for name, item in report.get("repositories", {}).items())
+    required = report["required"] + ["repository:" + name for name in report.get("required_repositories", [])]
     via = report.get("required_via")
-    blocked = []
-    pending = [name for name, item in services.items() if item["status"] == "agent_check_required"]
-    for name in report["required"]:
-        item = services[name]
+    for item in items.values():
+        # A long run or a later 'record' can leave another target's evidence expired.
+        if item["source"] != "local_configuration" and not fresh(item):
+            reset = local_result(item["target"])
+            item.clear()
+            item.update(reset)
+        item["read_access"] = read_access(item["status"])
+    blocked, pending = [], []
+    for name in required or items:
+        item = items[name]
         wrong_route = via and item.get("via") != via
-        if wrong_route or item["status"] != "verified_read" or not fresh(item):
+        if required and (wrong_route or item["read_access"] is not True):
             blocked.append(name)
-        if wrong_route and item["status"] == "verified_read" and name not in pending:
+        if item["status"] == "agent_check_required" or (wrong_route and item["status"] != "not_configured"):
             pending.append(name)
-    pending.extend("repository:" + name for name, item in report.get("repositories", {}).items()
-                   if item["status"] == "agent_check_required")
     report.update(blocked=blocked, ready_for_requested_reads=not blocked, agent_checks=pending)
 
 
 def check(args):
-    via = getattr(args, "via", None)
-    if via and not args.require:
-        raise Notice("--via needs a service selected with --require.")
     value = configuration()
+    repositories = components(value)
+    services = list(dict.fromkeys(args.require))
+    names = list(dict.fromkeys(args.require_repo))
+    if any(name not in repositories for name in names):
+        raise Notice("--require-repo needs a registered workspace repository name.")
+    scoped = bool(services or names)
+    if args.via and not scoped:
+        raise Notice("--via needs a target selected with --require or --require-repo.")
     session = args.session or os.environ.get("CODEX_THREAD_ID") or str(uuid.uuid4())
-    old = load_current(session, value)
-    items = {}
-    for service, target in targets(value).items():
-        item = {"target": target, "status": "not_configured", "source": "local_configuration",
-                "read_access": False, "write_access": "unverified"}
-        if configured(service, target):
-            item["status"] = "agent_check_required"
-            previous = (old or {}).get("services", {}).get(service)
-            probe_cli = (args.live and service == "repository" and service in args.require and via == "cli"
-                         and target["provider"] == "github" and (previous or {}).get("via") != "cli")
-            if (not args.refresh and not probe_cli and previous and previous.get("source") == "agent_readonly_probe"
-                    and fresh(previous)):
-                item = previous
-            elif (args.live and service == "repository" and target["provider"] == "github"
-                  and (service not in args.require or via in (None, "cli"))):
-                result = github_probe(target)
-                if result:
-                    item.update(result)
-                    item["via"] = "cli"
-                    item["checked_at"] = now()
-        items[service] = item
-    repositories = {}
-    for name, target in components(value).items():
-        item = {"target": target, "status": "not_configured", "source": "local_configuration",
-                "read_access": False, "write_access": "unverified"}
-        if target["url"]:
-            item["status"] = "agent_check_required"
-            previous = (old or {}).get("repositories", {}).get(name)
-            if not args.refresh and previous and previous.get("source") == "agent_readonly_probe" and fresh(previous):
-                item = previous
-            elif args.live and getattr(args, "components", True) and target["provider"] == "github":
-                result = github_probe(target)
-                if result:
-                    item.update(result)
-                    item["via"] = "cli"
-                    item["checked_at"] = now()
-        repositories[name] = item
+    old = load_current(session, value) or {}
+    IDENTITY.clear()
+
+    def inspect(section, name, target, selected):
+        service = "repository" if section == "repositories" else name
+        if not configured(service, target):
+            return local_result(target, False)
+        selected = selected or not scoped
+        live = selected and args.live and target.get("provider") == "github" and args.via in (None, "cli")
+        previous = old.get(section, {}).get(name)
+        if previous and fresh(previous) and not (selected and args.refresh):
+            if not live or (previous["source"] == "agent_readonly_probe"
+                            and (args.via is None or previous.get("via") == args.via)):
+                return previous
+        item = local_result(target)
+        if live:
+            result = github_probe(target)
+            if result:
+                item.update(result, via="cli", checked_at=now())
+        return item
+
     report = {"schema_version": 1, "session": session, "scope": scope_hash(value), "at": now(),
-              "tools": tool_inventory(value), "services": items, "repositories": repositories,
-              "required": args.require or [], "required_via": via,
+              "tools": tool_inventory(value),
+              "services": {k: inspect("services", k, t, k in services) for k, t in targets(value).items()},
+              "repositories": {k: inspect("repositories", k, t, k in names) for k, t in repositories.items()},
+              "required": services, "required_repositories": names, "required_via": args.via,
               "guide": ".project/INTEGRATIONS.md", "ttl_seconds": TTL,
               "note": "No remote writes, installations or login. Test MCP/plugins in the current client."}
     update_readiness(report)
@@ -339,7 +352,7 @@ def record(args):
     section[args.repo or args.service] = {
         "target": target, "status": args.status, "source": "agent_readonly_probe", "checked_at": now(),
         "identity": args.identity, "tool": args.tool, "via": args.via, "evidence": args.evidence,
-        "read_access": args.status == "verified_read", "write_access": "unverified",
+        "read_access": read_access(args.status), "write_access": "unverified",
         "note": "Agent attestation based on reads in the client; the Python process cannot see MCP tools."}
     update_readiness(report)
     save(session_path(args.session), report)
@@ -363,8 +376,8 @@ def hook(args):
     import contextlib
     import io
     with contextlib.redirect_stdout(io.StringIO()):
-        # The hook has a short timeout: application repositories are probed by the full preflight.
-        check(argparse.Namespace(session=session, require=[], live=True, refresh=True, components=False))
+        # Startup only inventories local tools. The task determines which reads to request.
+        check(argparse.Namespace(session=session, require=[], require_repo=[], via=None, live=False, refresh=False))
     report = load_current(session, configuration())
     status = ", ".join(f"{name}={item['status']}" for name, item in report["services"].items())
     context = (f"Project Framework: session preflight {session}. {status}. "
@@ -384,10 +397,12 @@ def main(argv=None):
     sub = parser.add_subparsers(dest="action", required=True)
     checks = sub.add_parser("check")
     checks.add_argument("--session")
-    checks.add_argument("--live", action="store_true", help="Allow GitHub CLI reads when configured.")
-    checks.add_argument("--refresh", action="store_true", help="Ignore previous evidence, including in this session.")
+    checks.add_argument("--live", action="store_true", help="Allow GitHub CLI reads for selected targets (all if omitted).")
+    checks.add_argument("--refresh", action="store_true", help="Discard evidence for selected targets (all if omitted).")
     checks.add_argument("--require", action="append", choices=SERVICES, default=[])
-    checks.add_argument("--via", choices=ROUTES, help="Require read evidence through this route for the selected services.")
+    checks.add_argument("--require-repo", metavar="NAME", action="append", default=[],
+                        help="Require read access to a registered workspace component. Repeat for more components.")
+    checks.add_argument("--via", choices=ROUTES, help="Require read evidence through this route for selected targets.")
     evidence = sub.add_parser("record")
     evidence.add_argument("--session", required=True)
     evidence.add_argument("--service", choices=SERVICES, required=True)

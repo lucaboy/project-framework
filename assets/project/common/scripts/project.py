@@ -277,7 +277,7 @@ def revision(root=None, skip=LOCAL, strict=False):
     root = root or ROOT
     head = git("rev-parse", "HEAD", root=root)
     branch = git("branch", "--show-current", root=root)
-    status = git("status", "--porcelain", root=root)
+    status = git("status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=none", root=root)
     return {"git_head": head.decode().strip() if head else None,
             "git_branch": branch.decode().strip() if branch and branch.strip() else None,
             "working_tree_dirty": bool(status.strip()) if status is not None else None,
@@ -297,6 +297,44 @@ def repository_identity(path):
     return (path / directory).resolve()
 
 
+def remote_key(url):
+    """Compare the declared host and complete namespace across HTTPS and SSH transports."""
+    if "://" not in url:
+        scp = re.fullmatch(r"(?:[^@/:]+@)?([^/:]+):(.+)", url)
+        if not scp:
+            return None
+        url = f"ssh://{scp[1]}/{scp[2]}"
+    try:
+        parts = urlsplit(url)
+        ports = {"https": 443, "ssh": 22}
+        if (parts.scheme not in ports or not parts.hostname or parts.query or parts.fragment
+                or parts.port not in (None, ports[parts.scheme])):
+            return None
+    except ValueError:
+        return None
+    path = parts.path.strip("/").removesuffix(".git")
+    if any(segment in ("", ".", "..") for segment in path.split("/")):
+        return None
+    return parts.hostname, path
+
+
+def git_setting(path, key):
+    """Read one declared value, before Git expands local url.*.insteadOf transport aliases."""
+    values = git("config", "--null", "--get-all", key, root=path)
+    if values is None:
+        return None
+    return os.fsdecode(values[:-1]) if values.count(b"\0") == 1 else ""
+
+
+def remote_mismatch(entry, path, branch):
+    if not entry.get("url"):
+        return None  # Local-only project: worktree identity still applies.
+    remote = git_setting(path, f"branch.{branch}.remote") if branch else None
+    url = git_setting(path, f"remote.{remote if remote is not None else 'origin'}.url")
+    expected = remote_key(entry["url"])
+    return not expected or remote_key(url or "") != expected
+
+
 def checkouts(value, selectors):
     """Resolve NAME or NAME=PATH: repos/NAME by default, or a worktree of that repository."""
     known, result = registered(value), {}
@@ -304,6 +342,8 @@ def checkouts(value, selectors):
         name, _, override = selector.partition("=")
         if name not in known:
             raise ValueError(f"Unregistered repository: {name}. Use project.py repo to register it.")
+        if name in result:
+            raise ValueError(f"Duplicate repository selector: choose one checkout for {name}.")
         if override:
             path = Path(override).expanduser()
             path = (path if path.is_absolute() else Path.cwd() / path).resolve()
@@ -314,20 +354,27 @@ def checkouts(value, selectors):
         expected = path_for("repos/" + name)
         if repository_identity(path) != repository_identity(expected):
             raise ValueError(f"Path {path} is not a worktree of repository {name}.")
+        branch = os.fsdecode(git("branch", "--show-current", root=path) or b"").strip()
+        if remote_mismatch(known[name], path, branch):
+            raise ValueError(f"Repository {name}: missing or mismatched Git remote. "
+                             "Check the branch remote or origin against the workspace registry.")
         result[name] = path
     return result
 
 
 def repository_state(entry):
-    path = ROOT / "repos" / entry["name"]
+    path = path_for("repos/" + entry["name"])
     state = {"name": entry["name"], "role": entry.get("role", ""), "url": entry.get("url", ""),
              "path": "repos/" + entry["name"], "cloned": (path / ".git").exists(),
+             "default_branch": entry.get("default_branch", "main"), "remote_mismatch": None,
              "commands_configured": bool(entry.get("commands"))}
     if state["cloned"]:
         branch, head, dirty = (git(*argv, root=path) for argv in (
-            ("branch", "--show-current"), ("rev-parse", "--short", "HEAD"), ("status", "--porcelain")))
+            ("branch", "--show-current"), ("rev-parse", "--short", "HEAD"),
+            ("status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=none")))
         state.update(branch=(branch or b"").decode().strip() or None, head=(head or b"").decode().strip() or None,
                      dirty=bool(dirty.strip()) if dirty is not None else None)
+        state["remote_mismatch"] = remote_mismatch(entry, path, state["branch"])
     return state
 
 
@@ -349,7 +396,7 @@ def document_states(value):
 
 def open_tasks():
     directory = path_for("docs/tasks")
-    items = [json.loads(p.read_text(encoding="utf-8")) for p in sorted(directory.glob("*.json"))] if directory.exists() else []
+    items = [read_json("docs/tasks/" + p.name) for p in sorted(directory.glob("*.json"))]
     return [{key: item.get(key) for key in ["id", "summary", "owner", "status", "next_action", "repositories"]}
             for item in items]
 
@@ -430,7 +477,7 @@ def doctor(_args):
         hooks[client] = any("scripts/preflight.py" in h.get("command", "") and "hook --client " + client in h.get("command", "")
                             for group in groups for h in group.get("hooks", []))
     if not all(hooks.values()):
-        warnings.append("Startup hooks incomplete: AGENTS.md requires the agent to run preflight.")
+        warnings.append("Startup hooks incomplete: run preflight manually for required services.")
     emit({"framework_ready": not missing and not pending, "kind": value["kind"], "application_commands_configured": commands,
           "missing": missing, "warnings": warnings, "openspec_version": dependencies["openspec"]["version"],
           "openspec_clients_ready": clients, "openspec_missing_skills": missing_skills,
@@ -502,9 +549,17 @@ def verification_scope(value, name=None):
     return hashlib.sha256(json.dumps(scope, sort_keys=True).encode()).hexdigest()
 
 
+def checkout_id(root):
+    """Distinguish a replacement worktree at the same path without publishing host identifiers."""
+    directory = root.stat()
+    git_dir = git("rev-parse", "--absolute-git-dir", root=root) or b""
+    return hashlib.sha256(f"{directory.st_dev}:{directory.st_ino}:".encode() + git_dir).hexdigest()
+
+
 def proof_current(entry, value, root, name=None, source=None):
     target = registered(value)[name] if name else value
     return bool(target["commands"] and entry.get("scope") == verification_scope(value, name)
+                and entry.get("path") == str(root) and entry.get("checkout_id") == checkout_id(root)
                 and entry.get("revision", {}).get("source_fingerprint") == (source or fingerprint(root)))
 
 
@@ -527,9 +582,12 @@ def verify_one(value, path, name=None):
         # Persist BEFORE any command or fingerprint operation: a crash cannot revive an old pass.
         pending = {"status": "incomplete", "at": stamp(), "scope": scope, "path": str(path)}
         store_proof(name, pending)
+        identity = checkout_id(path)
         commands = registered(value)[name]["commands"] if name else value["commands"]
         entry = run_checks(commands, path, LOCAL, value["command_timeout_seconds"])
-        entry.update(scope=scope, path=str(path))
+        entry.update(scope=scope, path=str(path), checkout_id=identity)
+        if checkout_id(path) != identity:
+            entry.update(status="failed", checkout_changed_during_checks=True)
         # A configuration edited while checks ran cannot be certified by that run.
         if scope != verification_scope(config(), name):
             entry.update(status="failed", configuration_changed_during_checks=True)
@@ -557,17 +615,23 @@ def verify(args):
         report = {"status": "not_configured", "at": stamp(), "verified_now": []}
         outcomes = []
         for name, path in checkouts(value, selectors).items():
+            if not known[name]["commands"]:
+                left_out[name] = "commands not configured"
+                continue
             entry = verify_one(value, path, name)
             report["verified_now"].append(name)
             outcomes.append(entry["status"])
         if outcomes:
-            report["status"] = next(s for s in ("failed", "not_configured", "passed") if s in outcomes)
+            report["status"] = "failed" if "failed" in outcomes else "partial" if left_out else "passed"
         report["not_verified"] = left_out
         with local_lock("verification-report", wait=True):
             current = read_json(REPORT) if path_for(REPORT).is_file() else {}
             report["repositories"] = current.get("repositories", {})
             save_json(REPORT, report)
     emit(report)
+    # Preserve the exit code for intentionally unconfigured components. Missing configured checks fail closed.
+    if report["status"] == "partial" and not args.repo and "not cloned" not in report["not_verified"].values():
+        return 0
     return {"passed": 0, "failed": 1}.get(report["status"], 2)
 
 
@@ -631,11 +695,61 @@ def repo(args):
     return 0
 
 
+def update_checkout(entry, quiet):
+    """Fetch one named branch only, and advance a still-clean checkout to that exact commit."""
+    state = repository_state(entry)
+    path = ROOT / state["path"]
+
+    def outcome(action, reason="", failed=False):
+        return {"name": entry["name"], "action": action, "reason": reason, "failed": failed}
+
+    if not state["cloned"]:
+        return outcome("left_as_is", "not cloned")
+    if state["remote_mismatch"]:
+        return outcome("left_as_is", "missing or mismatched Git remote", True)
+    if state["dirty"] is None or not state["head"]:
+        return outcome("left_as_is", "cannot establish checkout state", True)
+    if state["dirty"]:
+        return outcome("left_as_is", "uncommitted changes")
+    branch = state["default_branch"]
+    if state["branch"] != branch:
+        return outcome("left_as_is", f"on branch {state['branch']}" if state["branch"] else "detached HEAD")
+    remote = git_setting(path, f"branch.{branch}.remote")
+    source = f"refs/heads/{branch}"
+    target = f"refs/remotes/{remote}/{branch}"
+    upstream = git("rev-parse", "--symbolic-full-name", "@{upstream}", root=path)
+    if (not remote or remote == "." or not git_setting(path, f"remote.{remote}.url")
+            or git_setting(path, f"branch.{branch}.merge") != source
+            or os.fsdecode(upstream or b"").strip() != target):
+        return outcome("left_as_is", "missing or mismatched default branch upstream", True)
+    # Ignore unrelated fetch refspecs. A second implicit fetch via 'pull' could select another tip.
+    fetched = subprocess.run(["git", "-C", str(path), "fetch", "--quiet", "--no-tags",
+                              "--no-recurse-submodules", "--refmap=", "--", remote, f"{source}:{target}"],
+                             capture_output=True, env=quiet)
+    tip = git("rev-parse", "--verify", target + "^{commit}", root=path)
+    if fetched.returncode or not tip:
+        return outcome("left_as_is", "fetch failed", True)
+    if repository_state(entry) != state:
+        return outcome("left_as_is", "checkout changed during fetch", True)
+    if git("rev-parse", "HEAD", root=path) == tip:
+        return outcome("up_to_date")
+    commit = tip.decode().strip()
+    if git("merge-base", "--is-ancestor", "HEAD", commit, root=path) is None:
+        return outcome("left_as_is", "local branch cannot be fast-forwarded", True)
+    if (git("merge", "--ff-only", "--no-autostash", "--no-squash", "--no-overwrite-ignore",
+            commit, root=path) is None
+            or git("rev-parse", "HEAD", root=path) != tip
+            or git("symbolic-ref", "-q", "HEAD", root=path) != os.fsencode(source + "\n")):
+        return outcome("failed", "fast-forward not confirmed on the intended branch; inspect checkout", True)
+    return outcome("updated")
+
+
 def repos(args):
     value = config()
     if value["kind"] != "workspace":
         raise ValueError("This project has a single repository: this directory.")
     attempts = []
+    quiet = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
     if args.apply:
         for entry in value["repositories"]:
             path = path_for("repos/" + entry["name"])
@@ -644,34 +758,26 @@ def repos(args):
             url = entry["url"]
             if args.ssh:
                 parsed = urlsplit(url)
-                url = f"git@{parsed.hostname}:{parsed.path.strip('/')}.git"
+                url = f"git@{parsed.hostname}:{parsed.path.strip('/').removesuffix('.git')}.git"
             path.parent.mkdir(parents=True, exist_ok=True)
-            result = subprocess.run(["git", "clone", url, str(path)], stdout=sys.stderr, stderr=sys.stderr,
-                                    env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})
+            result = subprocess.run(["git", "clone", "--", url, str(path)], capture_output=True, env=quiet)
             attempts.append({"name": entry["name"], "returncode": result.returncode})
-    updates = []
-    if args.update:
-        quiet = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
-        for entry in value["repositories"]:
-            path = ROOT / "repos" / entry["name"]
-            if not (path / ".git").exists():
-                continue
-            state = repository_state(entry)
-            fetched = subprocess.run(["git", "-C", str(path), "fetch", "--quiet"], capture_output=True, env=quiet)
-            # Only a clean checkout on the default branch is moved: work in progress is never touched.
-            reason = ("fetch failed" if fetched.returncode else "uncommitted changes" if state["dirty"]
-                      else f"on branch {state['branch']}" if state["branch"] != entry.get("default_branch", "main") else "")
-            if not reason:
-                pulled = subprocess.run(["git", "-C", str(path), "pull", "--ff-only", "--quiet"], capture_output=True, env=quiet)
-                reason = "" if pulled.returncode == 0 else "local branch cannot be fast-forwarded"
-            updates.append({"name": entry["name"], "action": "updated" if not reason else "left_as_is", "reason": reason})
+    updates = [update_checkout(entry, quiet) for entry in value["repositories"]] if args.update else []
     states = [repository_state(entry) for entry in value["repositories"]]
     missing = [state["name"] for state in states if not state["cloned"]]
-    emit({"status": "synced" if args.apply or not missing else "plan", "repositories": states,
+    mismatch = any(state["remote_mismatch"] for state in states)
+    failed = (any(attempt["returncode"] for attempt in attempts) or any(item["failed"] for item in updates)
+              or (args.apply or args.update) and mismatch)
+    status = "synced"
+    if failed:
+        status = "failed"
+    elif missing or mismatch or any(item["action"] == "left_as_is" for item in updates):
+        status = "partial" if args.apply or args.update else "plan"
+    emit({"status": status, "repositories": states,
           "clone_attempts": attempts, "updates": updates, "missing": missing,
           "network": "repos --apply clones missing repositories using the user's Git credentials; "
                      "existing repositories are not modified unless --update is requested."})
-    return 1 if any(attempt["returncode"] for attempt in attempts) else 0
+    return 1 if failed else 0
 
 
 def doc(args):
@@ -745,13 +851,42 @@ def proof_status(entry, value, path, name=None):
         return "outdated"
 
 
+def checkout_status():
+    """Local tracking information only. No implicit fetch or full source hashing."""
+    if not (ROOT / ".git").exists():
+        return None
+    raw = git("--no-optional-locks", "status", "--porcelain=v2", "--branch", "--ahead-behind",
+              "--untracked-files=normal", "--ignore-submodules=none", "--no-renames", "-z")
+    if raw is None:
+        return None
+    records = raw.split(b"\0")
+    fields = dict(os.fsdecode(line[2:]).split(" ", 1) for line in records if line.startswith(b"# branch."))
+    state = {"branch": fields.get("branch.head"), "head": fields.get("branch.oid"),
+             "upstream": fields.get("branch.upstream"),
+             "dirty": any(line and not line.startswith(b"# ") for line in records)}
+    if state["head"] == "(initial)":
+        state["head"] = None
+    if state["branch"] == "(detached)":
+        state["branch"] = None
+    counts = re.fullmatch(r"\+(\d+) -(\d+)", fields.get("branch.ab", ""))
+    if counts and git("rev-parse", "--is-shallow-repository") != b"false\n":
+        state["history_incomplete"] = True
+    elif counts:
+        state.update(ahead=int(counts[1]), behind=int(counts[2]))
+    tasks = git("--no-optional-locks", "status", "--porcelain=v1", "--no-renames", "-z", "-uall",
+                "--", "docs/tasks")
+    if tasks is not None:
+        state["uncommitted_checkpoints"] = sum(line.endswith(b".json") for line in tasks.split(b"\0"))
+    return state
+
+
 def overview(value):
     """One compact picture of the project for people and for a chat that starts."""
     report = read_json(REPORT) if path_for(REPORT).is_file() else {}
     links = value["integrations"]
     data = {"project": value["name"], "kind": value["kind"], "purpose": value.get("purpose", ""),
             "tracker": tracker_reference(value), "content_language": value["content_language"],
-            "hub_url": links["hub_url"], "automation": value["automation"]}
+            "hub_url": links["hub_url"], "automation": value["automation"], "checkout": checkout_status()}
     if value["kind"] == "workspace":
         proofs = report.get("repositories") if isinstance(report.get("repositories"), dict) else {}
         data["repositories"] = []
@@ -764,11 +899,15 @@ def overview(value):
                 # A proof belongs to the checkout it was run in, which may be a worktree of the repository.
                 where = Path(proof.get("path") or default)
                 state["verification"] = proof_status(proof, value, where, entry["name"])
+                state["verified_revision"] = proof.get("revision")
+                state["verified_at"] = proof.get("at")
                 if where != default:
                     state["verified_in"] = str(where)
             data["repositories"].append(state)
     else:
         data["verification"] = proof_status(report, value, ROOT)
+        data["verified_revision"] = report.get("revision")
+        data["verified_at"] = report.get("at")
     data["open_tasks"] = [task for task in open_tasks() if task["status"] != "done"]
     data["documents_to_update"] = [item["id"] for item in document_states(value) if item["state"] not in {"current", "page_authoritative"}]
     return data
@@ -782,7 +921,33 @@ def status(args):
     labels = {"passed": "passed", "failed": "failed", "outdated": "rerun needed, sources or checks changed",
               "incomplete": "running or interrupted; wait for completion or rerun verify",
               "none": "never run", "not_configured": "not configured"}
+
+    def check_label(item):
+        label = labels.get(item["verification"], item["verification"])
+        if item.get("verified_in"):
+            label += " in worktree " + item["verified_in"]
+        tested = item.get("verified_revision")
+        if tested:
+            edits = {True: " + local changes", False: ""}.get(tested.get("working_tree_dirty"), ", changes unknown")
+            commit = (tested.get("git_head") or "no commit")[:12]
+            label += f" (tested {tested.get('git_branch') or 'detached'} @ {commit}{edits})"
+        return label
+
     lines = [f"{data['project']} ({data['kind']})" + (f": {data['purpose']}" if data["purpose"] else "")]
+    checkout = data["checkout"]
+    if checkout:
+        ref = checkout["upstream"]
+        tracking = f"local ref {ref}" if ref else "no upstream"
+        if "ahead" in checkout:
+            tracking += f" (+{checkout['ahead']} -{checkout['behind']})"
+        elif checkout.get("history_incomplete"):
+            tracking += " (incomplete history, ahead/behind unknown)"
+        elif ref:
+            tracking += " (comparison unavailable)"
+        lines.append(f"Checkout: {checkout['branch'] or 'detached'} @ {checkout['head'] or 'no commit'}, "
+                     f"{tracking}" + (", uncommitted changes" if checkout["dirty"] else ""))
+        if checkout.get("uncommitted_checkpoints"):
+            lines.append(f"Uncommitted checkpoint paths: {checkout['uncommitted_checkpoints']} (including closed tasks).")
     tracker = data["tracker"]
     lines.append("Tasks: " + (tracker["url"] + (f" [{tracker['project_key']}]" if tracker["project_key"] else "")
                                 if tracker["url"] else "tracker not linked"))
@@ -793,17 +958,18 @@ def status(args):
         if item["cloned"]:
             where = f"branch {item.get('branch') or '-'}, commit {item.get('head') or '-'}" \
                 + (", uncommitted changes" if item.get("dirty") else "")
-        check = labels.get(item["verification"], item["verification"])
-        if item.get("verified_in"):
-            check += " in worktree " + item["verified_in"]
-        lines.append(f"- {item['name']} ({item['role'] or 'role not specified'}): {where}; verification {check}")
+        if item.get("remote_mismatch"):
+            where += ", missing or mismatched Git remote"
+        if item["cloned"] and item["branch"] != item["default_branch"]:
+            where += ", default branch " + item["default_branch"]
+        lines.append(f"- {item['name']} ({item['role'] or 'role not specified'}): {where}; verification {check_label(item)}")
     if "verification" in data:
-        lines.append("Verification: " + labels.get(data["verification"], data["verification"]))
+        lines.append("Verification: " + check_label(data))
     for task in data["open_tasks"]:
         lines.append(f"- {task['id']} [{task['status']}] {task['owner']}: {task['summary']}"
                      + (f" -> {task['next_action']}" if task["next_action"] else ""))
     if not data["open_tasks"]:
-        lines.append("No open checkpoints.")
+        lines.append("No open checkpoints in this checkout.")
     if data["documents_to_update"]:
         lines.append("Documents to update: " + ", ".join(data["documents_to_update"]))
     print("\n".join(lines))
@@ -886,6 +1052,13 @@ def language(args):
     return 0
 
 
+def shared_proof(entry):
+    """Keep local paths and raw command arguments in the ignored verification report."""
+    public = {key: entry[key] for key in ("status", "at", "scope", "revision")}
+    public["checks"] = [{"returncode": check["returncode"]} for check in entry["checks"]]
+    return public
+
+
 def checkpoint(args):
     value = config()
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,79}", args.task):
@@ -927,6 +1100,7 @@ def checkpoint(args):
                     selector = next((s for s in reversed(args.repo) if s.partition("=")[0] == name), name)
                     where = f" for {name}: run verify --repo {shlex.quote(selector)}" if workspace else ": run verify"
                     raise ValueError("Missing passing verification for current sources" + where + " and retry.")
+            proof = {name: shared_proof(entry) for name, entry in proof.items()}
             if not workspace:
                 proof = proof["project"]
     data = {"id": args.task, "summary": args.summary, "domain": args.domain,
@@ -936,10 +1110,18 @@ def checkpoint(args):
             "repository_revisions": states, "verification": proof if args.domain == "software" else None}
     if args.apply:
         save_json(relative, data)
-    uncommitted = [name for name, state in {"project": current, **states}.items() if not state.get("git_head")]
+    revisions = [("project", current), *states.items()]
+    uncommitted = [name for name, state in revisions if not state.get("git_head")]
+    dirty = [name for name, state in revisions if state.get("git_head") and state.get("working_tree_dirty")]
+    warnings = []
+    if uncommitted:
+        warnings.append("No committed revision for " + ", ".join(uncommitted)
+                        + ". Before cross-computer handoff, commit the code, refresh this checkpoint, then commit and push the checkpoint too.")
+    if dirty:
+        warnings.append("Uncommitted changes in " + ", ".join(dirty)
+                        + ". Check which files need to travel. Metadata alone may also mark the checkout dirty.")
     emit({"status": "saved" if args.apply else "plan", "path": relative, "checkpoint": data,
-          "warnings": ["No committed revision for " + ", ".join(uncommitted)
-                       + ". Before cross-computer handoff, commit the code, refresh this checkpoint, then commit and push the checkpoint too."] if uncommitted else [],
+          "warnings": warnings,
           "coordination": "This file is not a distributed lock. Coordinate ownership and release in the tracker."})
     return 0
 

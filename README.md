@@ -1,6 +1,6 @@
 # Project Framework
 
-**Version 1.2.0 · MIT · Python >=3.10**
+**Version 1.3.0 · MIT · Python >=3.10**
 
 A methodological framework for agent-assisted project work. It defines how to establish intent, scope a task, plan changes, execute them, verify outcomes and preserve the decisions needed to continue.
 
@@ -77,7 +77,17 @@ Invoke `$project-framework` in Codex or the corresponding discovered skill in Cl
 
 The agent suggests a content language from your messages and asks for confirmation unless you already chose it explicitly. A saved choice is not silently changed by a later conversation language. Existing human content is preserved.
 
-To build and test plugin packages for Codex and Claude Code, see [Plugin distribution](packaging/SUBMISSION.md).
+To build and test plugin packages for Codex and Claude Code, see [Plugin distribution in the source repository](https://github.com/lucaboy/project-framework/blob/main/packaging/SUBMISSION.md).
+
+## Check a project before resuming
+
+```sh
+python3 scripts/framework.py inspect /path/to/checkout --target origin/main --task APP-123
+```
+
+Choose the actual integration ref. Omit `--target` to use each tracked upstream and `--task` to skip task matching. The command accepts a Git root or a folder of sibling checkouts. It works with older project templates. It reports package, working, committed and target versions, local branch differences, candidate worktrees and checkpoint paths that may block an update. It does not fetch. Missing or ambiguous targets and incomplete comparisons yield `partial` with exit 2. See [resuming work](references/resume.md).
+
+Updating the installed skill leaves existing projects on their recorded versions. Review [the update procedure](references/procedure.md#update) for local overrides, adapter tests and rollout across multiple targets.
 
 ## Local CLI
 
@@ -97,7 +107,9 @@ python3 scripts/project.py verify
 python3 scripts/project.py status --text
 ```
 
-Use the user's confirmed language in the first command. `doctor` checks structure and warns about remaining setup. `verify` checks only configured commands; it is not a general certification of correctness or security. `preflight --live` performs configured read-only probes; writes to remote services remain agent/client actions within user authorization.
+Use the user's confirmed language in the first command. `doctor` checks structure and warns about remaining setup. `verify` executes configured commands. A workspace reports partial coverage when it skips components. Missing configured checkouts and explicitly selected components without commands produce a nonzero exit. See [verification details](references/procedure.md#verification-and-checkpoints).
+
+The startup hook inventories local tools. For required reads, select `preflight --require jira --via connector` or `preflight --live --require-repo backend --via cli`. Only selected targets are probed. Without selectors `--live` can probe all configured github.com repositories. Use the same session ID when recording results. See [integration checks](assets/project/common/.project/INTEGRATIONS.md#session-preflight).
 
 Most configuration commands preview unless `--apply` is supplied. Explicit execution commands (`verify`, `preflight`, `spec`) and `repos --update` are not dry runs. `repos --apply` clones missing repositories; `openspec --apply` downloads pinned dependencies locally. No helper pushes, creates PRs, publishes pages or sends messages.
 
@@ -111,7 +123,7 @@ On another computer, clone the workspace/project, retrieve the checkpoint's code
 
 Local scripts enforce the file and evidence checks covered in [VALIDATION.md](VALIDATION.md). Language confirmation, tracker ownership, evidence attestation and publication discipline rely on agents following instructions and host permissions. Local locks do not arbitrate multiple computers or manual edits. Confluence-only page registration is not verification of that page. Hooks require client support and trust; a config file is not proof of activation.
 
-The full suite passed on macOS and Linux, including the declared Python 3.10 minimum. Native Windows CI passed 28 core checks, with two POSIX-specific cases skipped; it does not run the full Unix suite. On Windows use `python` or `py -3`; bundled shell hooks need a compatible shell and supported client (for example Git Bash), otherwise use the manual preflight path. Container and mocked/path-level tests do not certify every host or client environment. See [VALIDATION.md](VALIDATION.md) for the exact client and service checks.
+On Windows use `python` or `py -3`. Bundled shell hooks need a compatible shell and supported client (for example Git Bash), otherwise use the manual preflight path. See [VALIDATION.md](VALIDATION.md) for coverage by version, platform and client.
 
 Updates preserve project-owned content; managed instruction/template text is supplied in English. Follow the [language update procedure](references/procedure.md#language-during-updates) to inspect replacements, resolve local edits and author task/document prose in the confirmed language. Removed files are not deleted automatically.
 

@@ -28,6 +28,19 @@ class PreflightTests(base.ProjectFixture):
         config["integrations"].update(links)
         path.write_text(json.dumps(config))
 
+    def workspace(self):
+        self.links(repository_url="https://github.com/example/workspace",
+                   jira_url="https://example.atlassian.net", jira_project_key="APP")
+        path = self.project / ".project/config.json"
+        config = json.loads(path.read_text())
+        config["kind"] = "workspace"
+        config["repositories"] = [
+            {"name": "backend", "url": "https://github.com/example/backend"},
+            {"name": "frontend", "url": "https://github.com/example/frontend"},
+            {"name": "tools", "provider": "gitlab", "url": "https://gitlab.com/example/tools"},
+        ]
+        path.write_text(json.dumps(config))
+
     def check(self, session="chat-a", *options):
         result = base.run(self.script, "preflight", "--session", session, *options)
         return result, json.loads(result.stdout)
@@ -39,7 +52,8 @@ class PreflightTests(base.ProjectFixture):
         return code, json.loads(output.getvalue())
 
     def record(self, status="verified_read", session="chat-a", service="jira", **extra):
-        target = self.module.targets(self.module.configuration())[service]
+        value = self.module.configuration()
+        target = self.module.components(value)[extra["repo"]] if "repo" in extra else self.module.targets(value)[service]
         args = ["record", "--session", session, "--service", service, "--status", status,
                 "--target", json.dumps(target)]
         for key, value in extra.items():
@@ -60,7 +74,95 @@ class PreflightTests(base.ProjectFixture):
         result, report = self.check()
         self.assertEqual(result.returncode, 0)
         self.assertEqual(report["agent_checks"], ["jira"])
-        self.assertFalse(report["services"]["jira"]["read_access"])
+        self.assertIsNone(report["services"]["jira"]["read_access"])
+
+    def test_require_repo_checks_exact_components_and_service_through_selected_route(self):
+        self.workspace()
+        required = ("--require", "jira", "--require-repo", "tools", "--require-repo", "backend",
+                    "--require-repo", "tools", "--via", "connector")
+        result, report = self.check("chat-a", *required)
+        self.assertEqual(result.returncode, 2)
+        self.assertEqual(report["required_repositories"], ["tools", "backend"])
+        self.assertEqual(report["blocked"], ["jira", "repository:tools", "repository:backend"])
+        self.assertEqual(report["agent_checks"], report["blocked"])
+        evidence = dict(identity="demo", tool="read", evidence="Read exact target", via="connector")
+        self.record(**evidence)
+        self.record(service="repository", repo="backend", **evidence)
+        _, report = self.record(service="repository", repo="tools", **{**evidence, "via": "browser"})
+        self.assertEqual(report["blocked"], ["repository:tools"])
+        self.assertEqual(report["agent_checks"], ["repository:tools"])
+        self.assertTrue(report["repositories"]["tools"]["read_access"])
+        self.assertEqual(self.check("chat-a", *required)[0].returncode, 2)
+        _, report = self.record(service="repository", repo="tools", **evidence)
+        self.assertTrue(report["ready_for_requested_reads"])
+        self.assertEqual(self.check("chat-a", *required)[0].returncode, 0)
+        self.assertEqual(self.check("chat-b", *required)[0].returncode, 2)
+
+    def test_invalid_repo_does_not_run_probes_or_replace_report(self):
+        self.workspace()
+        self.check()
+        path = self.module.session_path("chat-a")
+        before = path.read_bytes()
+        with mock.patch.object(self.module, "github_probe") as probe, self.assertRaises(self.module.Notice):
+            self.invoke("check", "--session", "chat-a", "--require-repo", "backend", "--require-repo", "typo", "--live")
+        probe.assert_not_called()
+        self.assertEqual(self.check("chat-a", "--require-repo", "typo")[0].returncode, 2)
+        self.assertEqual(path.read_bytes(), before)
+
+    def test_live_and_refresh_limit_scope_and_keep_unrelated_fresh_evidence(self):
+        self.workspace()
+        def response(target):
+            return {"status": "verified_read", "source": "gh_api", "identity": "demo",
+                    "read_access": True, "write_access": "unverified"}
+
+        def run(*options):
+            with mock.patch.object(self.module, "github_probe", side_effect=response) as probe:
+                code, report = self.invoke("check", "--session", "chat-a", "--live", *options)
+            calls = [call.args[0]["url"].split("/")[-1] for call in probe.call_args_list]
+            return code, calls, report
+
+        code, calls, full = run()
+        self.assertEqual((code, calls), (0, ["workspace", "backend", "frontend"]))
+        code, calls, report = run("--require", "jira", "--refresh")
+        self.assertEqual((code, calls), (2, []))
+        self.assertEqual(report["repositories"], full["repositories"])
+        self.assertEqual(report["services"]["repository"], full["services"]["repository"])
+        self.record(identity="user", tool="read", evidence="Project APP read", via="connector")
+        code, calls, report = run("--require-repo", "backend", "--via", "connector", "--refresh")
+        self.assertEqual((code, calls), (2, []))
+        self.assertIsNone(report["repositories"]["backend"]["read_access"])
+        self.assertTrue(report["services"]["jira"]["read_access"])
+        self.assertEqual(report["repositories"]["frontend"], full["repositories"]["frontend"])
+        code, calls, report = run("--require-repo", "backend", "--via", "cli")
+        self.assertEqual((code, calls), (0, ["backend"]))
+        self.assertEqual(run("--require", "repository")[:2], (0, ["workspace"]))
+        self.assertEqual(run("--require-repo", "tools")[:2], (2, []))
+        self.assertEqual(self.check("chat-a", "--require-repo", "backend", "--via", "cli")[0].returncode, 0)
+
+    def test_record_expires_other_component_evidence_and_keeps_denials_distinct(self):
+        self.workspace()
+        self.check("chat-a", "--require-repo", "backend", "--require-repo", "frontend")
+        self.record(service="repository", repo="backend", identity="demo", tool="read", evidence="Read backend")
+        path = self.module.session_path("chat-a")
+        data = json.loads(path.read_text())
+        expired = datetime.now(timezone.utc) - timedelta(seconds=self.module.TTL + 1)
+        data["repositories"]["backend"]["checked_at"] = expired.isoformat()
+        path.write_text(json.dumps(data))
+        for status in ("access_denied", "auth_required", "not_found_or_denied", "network_error", "unavailable", "unverified"):
+            _, report = self.record(service="repository", repo="frontend", status=status)
+            self.assertEqual(report["blocked"], ["repository:backend", "repository:frontend"])
+            self.assertIsNone(report["repositories"]["backend"]["read_access"])
+            self.assertIs(report["repositories"]["frontend"]["read_access"], False if status == "access_denied" else None)
+
+    def test_hook_does_not_probe_even_when_github_is_configured(self):
+        self.workspace()
+        payload = json.dumps({"session_id": "chat-a", "cwd": str(self.project)})
+        with mock.patch.object(self.module, "github_probe") as probe, mock.patch.object(sys, "stdin", io.StringIO(payload)):
+            self.invoke("hook", "--client", "codex")
+        probe.assert_not_called()
+        report = json.loads(self.module.session_path("chat-a").read_text())
+        self.assertIsNone(report["services"]["repository"]["read_access"])
+        self.assertIsNone(report["repositories"]["backend"]["read_access"])
 
     def test_same_session_read_evidence_unblocks_required_dependency(self):
         self.links(jira_url="https://example.atlassian.net", jira_project_key="APP")
@@ -158,11 +260,28 @@ class PreflightTests(base.ProjectFixture):
                                   ("cannot resolve host", "network_error"),
                                   ("HTTP 429 rate limit", "unverified")]:
             with self.subTest(expected=expected), mock.patch.object(self.module.shutil, "which", return_value="/mock/tool"), \
-                    mock.patch.object(self.module, "run", return_value=(1, "", message + " Bearer PRIVATE")):
+                    mock.patch.object(self.module, "run", side_effect=lambda argv: (
+                        (0, "demo-user", "") if "user" in argv else (1, "", message + " Bearer PRIVATE"))):
                 code, report = self.invoke("check", "--session", "chat-a", "--live", "--require", "repository")
             self.assertEqual(code, 2)
             self.assertEqual(report["services"]["repository"]["status"], expected)
+            self.assertIs(report["services"]["repository"]["read_access"], False if expected == "access_denied" else None)
             self.assertNotIn("PRIVATE", json.dumps(report))
+
+    def test_denial_of_identity_lookup_cannot_establish_component_access(self):
+        self.workspace()
+        with mock.patch.object(self.module.shutil, "which", return_value="/mock/gh"), \
+                mock.patch.object(self.module, "run", return_value=(1, "", "HTTP 403 forbidden")) as probe:
+            code, report = self.invoke("check", "--live", "--require-repo", "backend", "--require-repo", "frontend")
+        self.assertEqual(code, 2)
+        calls = [call.args[0] for call in probe.call_args_list if call.args[0][0] == "gh"]
+        self.assertEqual(len(calls), 1)
+        self.assertIn("user", calls[0])
+        for name in ("backend", "frontend"):
+            item = report["repositories"][name]
+            self.assertEqual(item["identity_status"], "access_denied")
+            self.assertEqual(item["status"], "unverified")
+            self.assertIsNone(item["read_access"])
 
     def test_unknown_github_host_never_receives_cli_credentials(self):
         self.links(repository_url="https://enterprise.example/example/demo")
