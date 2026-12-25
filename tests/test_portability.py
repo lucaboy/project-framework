@@ -98,7 +98,7 @@ class PortabilityTests(base.ProjectFixture):
             path.write_bytes(path.read_bytes().replace(b"\n", b"\r\n"))  # What Git does with core.autocrlf.
         newer = self.newer_skill()
         template = newer / "assets/project/common/AGENTS.md.tmpl"
-        template.write_text(template.read_text() + "- Regola della nuova versione.\n")
+        base.add_rule(template, "- Regola della nuova versione.\n")
         value = json.loads(run(newer / "scripts/framework.py", "update", self.project).stdout)
         self.assertEqual((value["status"], value["files"]), ("plan", ["AGENTS.md"]))
         result = run(newer / "scripts/framework.py", "update", self.project, "--apply")
@@ -116,7 +116,7 @@ class PortabilityTests(base.ProjectFixture):
         path.write_bytes(path.read_bytes().replace(b"\r\n", b"\n").replace(b"\n", b"\r\n"))
         newer = self.newer_skill()
         template = newer / "assets/project/common/AGENTS.md.tmpl"
-        template.write_text(template.read_text() + "- Regola della nuova versione.\n")
+        base.add_rule(template, "- Regola della nuova versione.\n")
         result = run(newer / "scripts/framework.py", "update", self.project, "--apply")
         self.assertEqual(result.returncode, 0, result.stdout)
         updated = path.read_bytes()

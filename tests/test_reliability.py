@@ -145,6 +145,27 @@ class ReliabilityTests(base.ProjectFixture):
         self.assertEqual(self.proof()["status"], "incomplete")
         self.assertEqual(self.checkpoint().returncode, 2)
 
+    def test_parallel_client_worktrees_do_not_expire_verification(self):
+        """Claude Code creates .claude/worktrees/NAME inside the checkout for parallel sessions."""
+        self.single()
+        self.git(self.base, "init", "-q", "-b", "main", str(self.project))
+        # Projects adopted by earlier versions keep their own .gitignore without the new entry.
+        ignore = self.project / ".gitignore"
+        ignore.write_text(ignore.read_text().replace(".claude/worktrees/\n", ""))
+        self.commit()
+        self.assertEqual(base.run(self.script, "verify").returncode, 0)
+        self.git(self.project, "worktree", "add", "-q", "-b", "task-1", ".claude/worktrees/task-1")
+        (self.project / ".claude/worktrees/task-1/new.txt").write_text("parallel work")
+        text = base.run(self.script, "status", "--text").stdout
+        self.assertIn("Verification: passed", text)
+        self.assertNotIn("uncommitted changes", text)
+        result = base.run(self.script, "checkpoint", "--task", "APP-1", "--owner", "codex",
+                          "--summary", "Ready", "--status", "review")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertFalse(json.loads(result.stdout)["checkpoint"]["revision"]["working_tree_dirty"])
+        (self.project / "source.txt").write_text("this checkout changed")
+        self.assertIn("rerun needed", base.run(self.script, "status", "--text").stdout)
+
     def test_wrong_repository_cannot_be_used_as_a_worktree(self):
         self.workspace(); self.remotes("backend", "frontend")
         selector = "backend=" + str(self.project / "repos/frontend")
@@ -247,10 +268,10 @@ class RecoveryTests(base.ProjectFixture):
 
     def interrupt(self, module, action, args):
         write = module.write_atomic
-        def fail(path, data):
+        def fail(path, data, **options):
             if path == self.project / module.STATE:
                 raise OSError("simulated failure before final manifest")
-            return write(path, data)
+            return write(path, data, **options)
         with mock.patch.object(module, "write_atomic", side_effect=fail):
             with self.assertRaises(OSError):
                 getattr(module, action)(args, self.project)
@@ -263,7 +284,7 @@ class RecoveryTests(base.ProjectFixture):
             (self.project / "app.py").write_text("value = 42\n")
         module = self.module()
         args = argparse.Namespace(name="Recovery", slug=None, provider="github", tracker="jira", profile="generic",
-                                  kind="single", workspace_url=None, adopt=adopt, git=True, apply=True)
+                                  kind="single", workspace_url=None, default_branch=None, adopt=adopt, git=True, openspec=False, apply=True)
         self.interrupt(module, "init", args)
         return module
 
@@ -313,7 +334,7 @@ class RecoveryTests(base.ProjectFixture):
         template = newer / "assets/project/common/.project/REVIEW.md"
         template.write_text(template.read_text() + "\nAdditional review criterion.\n")
         module = self.module(newer)
-        args = argparse.Namespace(workspace_url=None, keep=[], apply=True)
+        args = argparse.Namespace(workspace_url=None, keep=[], restore=[], openspec=False, apply=True)
         self.interrupt(module, "update", args)
         doctor = base.run(self.project / "scripts/project.py", "doctor")
         self.assertEqual(doctor.returncode, 1)

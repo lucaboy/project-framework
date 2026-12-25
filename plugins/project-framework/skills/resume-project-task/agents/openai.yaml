@@ -1,0 +1,4 @@
+interface:
+  display_name: "Resume Project Task"
+  short_description: "Continue or hand off recorded project work"
+  default_prompt: "Use $resume-project-task to find the recorded state of this task and continue from its next action."

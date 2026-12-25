@@ -51,6 +51,19 @@ class RepositoryIdentityTests(base.ProjectFixture):
         self.git(self.checkout, "remote", "remove", "origin")
         self.assertEqual(base.run(self.script, "verify").returncode, 2)
 
+    def test_a_folder_is_recognized_by_any_name_the_system_accepts_for_it(self):
+        worktree = self.base / "caf\u00e9-task"
+        self.git(self.checkout, "worktree", "add", "-q", "--detach", str(worktree))
+        names = [name for name in ("CAF\u00c9-Task", "cafe\u0301-task") if (self.base / name).exists()]
+        if not names:
+            self.skipTest("this file system tells these names apart")
+        for name in names:
+            with self.subTest(name=ascii(name)):
+                result = base.run(self.script, "verify", "--repo", f"backend={self.base / name}")
+                self.assertEqual(result.returncode, 0, result.stdout)
+        (self.checkout / "inner").mkdir()
+        self.assertEqual(base.run(self.script, "verify", "--repo", f"backend={self.checkout / 'inner'}").returncode, 2)
+
     def test_selecting_two_worktrees_for_one_component_cannot_discard_the_first(self):
         worktree = self.base / "other"
         self.git(self.checkout, "worktree", "add", "-q", "--detach", str(worktree))

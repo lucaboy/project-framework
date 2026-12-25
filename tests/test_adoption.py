@@ -87,7 +87,7 @@ class AdoptionTests(base.ProjectFixture):
         newer = self.base / "newer"
         shutil.copytree(PACKAGE, newer)
         incoming = newer / "assets/project/common/AGENTS.md.tmpl"
-        incoming.write_text(incoming.read_text() + "\nRegola della nuova versione.\n")
+        base.add_rule(incoming, "\nRegola della nuova versione.\n")
         local = self.project / "AGENTS.md"
         local.write_bytes(local.read_bytes() + b"\nRegola locale aggiunta dopo l'adozione.\n")
         result = run(newer / "scripts/framework.py", "update", self.project, "--apply")
@@ -101,11 +101,11 @@ class AdoptionTests(base.ProjectFixture):
         self.fixture()
         self.assertEqual(self.adopt().returncode, 0)
         local = self.project / "AGENTS.md"
-        local.write_text(local.read_text().replace("# Project instructions", "# Regole modificate nel blocco"))
+        local.write_text(local.read_text().replace(base.BEGIN, base.BEGIN + "Regola modificata nel blocco\n"))
         newer = self.base / "newer"
         shutil.copytree(PACKAGE, newer)
         incoming = newer / "assets/project/common/AGENTS.md.tmpl"
-        incoming.write_text(incoming.read_text() + "\nRegola upstream.\n")
+        base.add_rule(incoming, "\nRegola upstream.\n")
         (newer / "assets/project/common/extra.txt").write_text("new")
         result = run(newer / "scripts/framework.py", "update", self.project, "--apply")
         self.assertEqual(result.returncode, 2, result.stdout)
@@ -136,7 +136,7 @@ class AdoptionTests(base.ProjectFixture):
         self.create()
         manifest = self.project / ".project/template-state.json"
         state = json.loads(manifest.read_text())
-        for name in (".claude/settings.json", ".codex/hooks.json", ".codex/config.toml", "scripts/preflight.py"):
+        for name in (".claude/settings.json", ".codex/hooks.json", "scripts/preflight.py"):
             del state["files"][name]
             (self.project / name).unlink()
         state["template_version"] = "1.0.0"
@@ -153,7 +153,7 @@ class AdoptionTests(base.ProjectFixture):
         self.fixture()
         self.assertEqual(self.adopt().returncode, 0)
         local = self.project / "AGENTS.md"
-        local.write_text(local.read_text().replace("# Project instructions", "# Istruzioni adattate"))
+        local.write_text(local.read_text().replace(base.BEGIN, base.BEGIN + "Istruzioni adattate\n"))
         edited = local.read_bytes()
         result = run(FRAMEWORK, "update", self.project, "--apply")
         self.assertEqual(result.returncode, 0, result.stdout)
@@ -161,7 +161,7 @@ class AdoptionTests(base.ProjectFixture):
         newer = self.newer_skill()
         update = newer / "scripts/framework.py"
         incoming = newer / "assets/project/common/AGENTS.md.tmpl"
-        incoming.write_text(incoming.read_text() + "\n- Regola upstream.\n")
+        base.add_rule(incoming, "\n- Regola upstream.\n")
         value = json.loads(run(update, "update", self.project).stdout)
         self.assertEqual(value["files"], ["AGENTS.md"])
         self.assertIn("+- Regola upstream.", value["diffs"]["AGENTS.md"])
@@ -201,9 +201,14 @@ class AdoptionTests(base.ProjectFixture):
         helper = self.project / "scripts/project.py"
         manifest = self.project / ".project/template-state.json"
         before = (helper.read_bytes(), manifest.read_bytes())
+        subprocess.run(["git", "init", "-qb", "main", str(self.project)], check=True)
+        self.commit()
         update = run(FRAMEWORK, "update", self.project, "--apply")
         self.assertEqual(update.returncode, 2, update.stdout)
         self.assertEqual(json.loads(update.stdout)["files"], ["scripts/project.py"])
+        # The recorded version is the adapter itself: it must not pass for the common base of a clean merge.
+        self.assertFalse(json.loads(update.stdout)["merges"]["scripts/project.py"]["base_found"])
+        self.assertIn("-# project-specific CI integration", json.loads(update.stdout)["diffs"]["scripts/project.py"])
         self.assertEqual((helper.read_bytes(), manifest.read_bytes()), before)
         kept = run(FRAMEWORK, "update", self.project, "--keep", "scripts/project.py", "--apply")
         self.assertEqual(kept.returncode, 0, kept.stdout)

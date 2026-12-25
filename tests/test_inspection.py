@@ -105,6 +105,29 @@ class InspectionTests(base.ProjectFixture):
         self.assertIsNone(second["head"])
         self.assertIsNone(second["target"])
 
+    def test_finds_a_handoff_committed_only_on_a_remote_task_branch(self):
+        """The usual fresh clone: default branch checked out, checkpoint on the pushed task branch."""
+        self.git(self.project, "switch", "-qc", "gh-12-reset")
+        self.checkpoint("GH-12")
+        self.commit()
+        self.git(self.project, "branch", "renamed-work")
+        self.git(self.project, "switch", "-q", "main")
+        self.git(self.project, "branch", "fix/GH-12-later")
+        self.git(self.project, "branch", "gh-120-other")
+        clone = self.base / "clone"
+        self.git(self.base, "clone", "-q", str(self.project), str(clone))
+        for task in ("GH-12", "#12"):
+            item, = self.inspect(clone, "--task", task)["checkouts"]
+            self.assertFalse(item["checkpoints"]["task"]["local"])
+            found = {entry["ref"]: entry["checkpoint"] for entry in item["task_branches"]["newest"]}
+            self.assertEqual(found, {"refs/remotes/origin/gh-12-reset": True,
+                                     "refs/remotes/origin/renamed-work": True,
+                                     "refs/remotes/origin/fix/GH-12-later": False})
+            self.assertEqual(item["task_branches"]["count"], 3)
+        self.assertNotIn("task_branches", self.inspect(clone)["checkouts"][0])
+        self.assertEqual(self.inspect(clone, "--task", "APP-99")["checkouts"][0]["task_branches"],
+                         {"count": 0, "newest": []})
+
     def test_missing_ref_is_unknown_not_an_empty_destination(self):
         report = self.inspect(self.project, "--target", "origin/missing", "--task", "APP-4", expected=2)
         self.assertEqual(report["status"], "partial")
@@ -115,6 +138,38 @@ class InspectionTests(base.ProjectFixture):
         self.assertIsNone(item["checkpoints"]["task"]["on_target"])
         self.assertNotIn("target_only", item["checkpoints"])
         self.assertNotIn("local_only", item["checkpoints"])
+
+    def test_tracker_aliases_find_legacy_files_in_a_fresh_clone(self):
+        config = self.project / ".project/config.json"
+        config.write_text(json.dumps({"tracker": "github", "integrations": {"jira_project_key": "APP"},
+                                      "map_links": [{"project_key": "WEB"}]}))
+        self.commit()
+        self.git(self.project, "switch", "-qc", "feature/12-fix-login")
+        for task in ("12", "apP-9", "web-2", "phase-5"):
+            self.checkpoint(task)
+        self.commit()
+        self.git(self.project, "switch", "-q", "main")
+        self.git(self.project, "branch", "feature/APP-12")
+        clone = self.base / "clone"
+        self.git(self.base, "clone", "-q", str(self.project), str(clone))
+        target = "origin/feature/12-fix-login"
+        for written, stored in (("12", "12"), ("#12", "12"), ("GH-12", "12"), ("APP-9", "apP-9"), ("WEB-2", "web-2")):
+            with self.subTest(written=written):
+                result, = self.inspect(clone, "--task", written, "--target", target)["checkouts"]
+                branch, = result["task_branches"]["newest"]
+                self.assertEqual(branch["ref"], "refs/remotes/" + target)
+                self.assertTrue(branch["checkpoint"])
+                self.assertIn(stored, branch["checkpoint_ids"])
+                self.assertTrue(result["checkpoints"]["task"]["on_target"])
+        self.assertEqual(self.inspect(clone, "--task", "PHASE-5")["checkouts"][0]["task_branches"]["count"], 0)
+        self.git(clone, "switch", "-q", "feature/12-fix-login")
+        (clone / "docs/tasks/12.json").write_text("{}")
+        item, = self.inspect(clone, "--task", "12")["checkouts"]
+        self.assertTrue(item["checkpoints"]["task"]["local"])
+        self.assertEqual(item["checkpoints"]["task"]["git_status"], " M")
+        self.assertEqual(item["worktrees"]["branch_matches"][0]["branch"], "feature/12-fix-login")
+        (clone / ".project/config.json").write_text('{"tracker":"jira"}')
+        self.assertFalse(self.inspect(clone, "--task", "GH-12")["checkouts"][0]["checkpoints"]["task"]["local"])
 
     def test_shallow_history_cannot_establish_divergence(self):
         self.git(self.project, "branch", "old")
@@ -127,6 +182,38 @@ class InspectionTests(base.ProjectFixture):
         self.assertIn("Shallow", item["error"])
         self.assertNotIn("behind", item["target"])
         self.assertEqual(item["target"]["template"]["version"], "1.0.0")
+
+    def test_untracked_alias_is_distinct_from_an_exact_path_collision(self):
+        config = self.project / ".project/config.json"
+        config.write_text('{"tracker":"github"}')
+        self.commit()
+        self.git(self.project, "switch", "-qc", "target")
+        self.checkpoint("GH-12")
+        self.checkpoint("APP-5")
+        self.commit()
+        self.git(self.project, "switch", "-q", "main")
+        self.checkpoint("12")
+        self.checkpoint("APP-5")
+        report = self.inspect(self.project, "--target", "target", "--task", "12")
+        checkpoints = report["checkouts"][0]["checkpoints"]
+        self.assertEqual(checkpoints["untracked_on_target"], ["APP-5"])
+        self.assertEqual(checkpoints["untracked_aliases_on_target"], [{"local": "12", "target": "GH-12"}])
+        config.write_text('{"tracker":"jira"}')
+        report = self.inspect(self.project, "--target", "target", "--task", "12")
+        self.assertEqual(report["checkouts"][0]["checkpoints"]["untracked_aliases_on_target"], [])
+
+    def test_missing_tree_on_another_branch_is_not_an_empty_task_list(self):
+        self.git(self.project, "switch", "-qc", "other")
+        self.checkpoint("APP-5")
+        self.commit()
+        self.git(self.project, "switch", "-q", "main")
+        self.git(self.project, "config", "uploadpack.allowFilter", "true")
+        self.git(self.project, "config", "uploadpack.allowAnySHA1InWant", "true")
+        clone = self.base / "partial"
+        self.git(self.base, "clone", "-q", "--filter=tree:0", self.project.as_uri(), str(clone))
+        report = self.inspect(clone, "--task", "APP-5", expected=2)
+        self.assertEqual(report["status"], "partial")
+        self.assertIsNone(report["checkouts"][0]["task_branches"])
 
     def test_missing_blob_in_a_partial_checkout_does_not_imply_absent_template(self):
         # A tree can name a blob that isn't available locally. Leave the working index alone.

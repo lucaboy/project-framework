@@ -1,0 +1,4 @@
+interface:
+  display_name: "Project Framework"
+  short_description: "Set up, review or update a project workflow"
+  default_prompt: "Use $project-framework to review how agents work in this project and improve the workflow using its existing tools and checks."

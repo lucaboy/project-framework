@@ -5,6 +5,8 @@ import io
 import json
 import os
 from pathlib import Path
+import re
+import shlex
 import subprocess
 import sys
 import time
@@ -50,6 +52,10 @@ class PreflightTests(base.ProjectFixture):
         with contextlib.redirect_stdout(output):
             code = self.module.main(list(argv))
         return code, json.loads(output.getvalue())
+
+    def complete(self, report):
+        """Selected checks print only their targets; the saved report keeps the rest."""
+        return json.loads((self.project / report["complete_report"]).read_text())
 
     def record(self, status="verified_read", session="chat-a", service="jira", **extra):
         value = self.module.configuration()
@@ -119,7 +125,7 @@ class PreflightTests(base.ProjectFixture):
             with mock.patch.object(self.module, "github_probe", side_effect=response) as probe:
                 code, report = self.invoke("check", "--session", "chat-a", "--live", *options)
             calls = [call.args[0]["url"].split("/")[-1] for call in probe.call_args_list]
-            return code, calls, report
+            return code, calls, self.complete(report) if options else report
 
         code, calls, full = run()
         self.assertEqual((code, calls), (0, ["workspace", "backend", "frontend"]))
@@ -151,14 +157,18 @@ class PreflightTests(base.ProjectFixture):
         for status in ("access_denied", "auth_required", "not_found_or_denied", "network_error", "unavailable", "unverified"):
             _, report = self.record(service="repository", repo="frontend", status=status)
             self.assertEqual(report["blocked"], ["repository:backend", "repository:frontend"])
+            report = self.complete(report)
             self.assertIsNone(report["repositories"]["backend"]["read_access"])
             self.assertIs(report["repositories"]["frontend"]["read_access"], False if status == "access_denied" else None)
 
     def test_hook_does_not_probe_even_when_github_is_configured(self):
         self.workspace()
         payload = json.dumps({"session_id": "chat-a", "cwd": str(self.project)})
-        with mock.patch.object(self.module, "github_probe") as probe, mock.patch.object(sys, "stdin", io.StringIO(payload)):
-            self.invoke("hook", "--client", "codex")
+        # The hook imports project.py from its own folder: keep this copy out of the other tests.
+        with mock.patch.object(self.module, "github_probe") as probe, mock.patch.object(sys, "stdin", io.StringIO(payload)), \
+                mock.patch.object(sys, "path", [str(self.project / "scripts"), *sys.path]), mock.patch.dict(sys.modules):
+            _, response = self.invoke("hook", "--client", "codex")
+        self.assertIn("Project Framework: session preflight chat-a", response["hookSpecificOutput"]["additionalContext"])
         probe.assert_not_called()
         report = json.loads(self.module.session_path("chat-a").read_text())
         self.assertIsNone(report["services"]["repository"]["read_access"])
@@ -371,6 +381,18 @@ class PreflightTests(base.ProjectFixture):
             self.assertEqual(result.returncode, 2)
             self.assertIn("Preflight incomplete", json.loads(result.stdout)["message"])
             self.assertNotIn("SECRET-TOKEN", result.stdout + result.stderr)
+
+    def test_the_command_in_the_guide_unblocks_a_required_service(self):
+        self.links(jira_url="https://example.atlassian.net", jira_project_key="APP")
+        _, report = self.check("chat-a", "--require", "jira")
+        self.assertEqual(report["blocked"], ["jira"])
+        guide = (self.project / ".project/INTEGRATIONS.md").read_text()
+        command = re.search(r"`python3 scripts/preflight\.py (record [^`]+)`", guide)[1]
+        target = json.dumps(self.module.targets(self.module.configuration())["jira"])
+        words = [{"ID": "chat-a", "JSON TARGET FROM THE REPORT": target}.get(word, word) for word in shlex.split(command)]
+        result = base.run(self.project / "scripts/preflight.py", *words)
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertEqual(self.check("chat-a", "--require", "jira")[1]["blocked"], [])
 
     def test_reports_left_by_old_chats_are_removed(self):
         self.check("chat-old")

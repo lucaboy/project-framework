@@ -1,0 +1,13 @@
+name: Task
+description: Something to do, or something that is wrong
+body:
+  - type: textarea
+    id: outcome
+    attributes:
+      label: "What should be true at the end? For a mistake: where it is and what is wrong."
+    validations:
+      required: true
+  - type: textarea
+    id: scope
+    attributes:
+      label: Scope, references and limits

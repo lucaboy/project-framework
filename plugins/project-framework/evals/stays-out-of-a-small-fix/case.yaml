@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: stays-out-of-a-small-fix
+context:
+  scaffold_script: fixture.sh

@@ -1,138 +1,101 @@
 # Project Framework
 
-**Version 1.3.0 · MIT · Python >=3.10**
+**Version 2.0.0 · MIT · Python 3.10 or newer**
 
-A methodological framework for agent-assisted project work. It defines how to establish intent, scope a task, plan changes, execute them, verify outcomes and preserve the decisions needed to continue.
+Project Framework is a plugin for Codex and Claude Code. It keeps task handoffs, decisions and project instructions in Git so a teammate can pick up work from a fresh clone. Once a project is set up, anyone with Git and Python can use its scripts without installing the plugin.
 
-The method is expressed as project instructions, reusable templates and executable checks. It can be introduced into an existing project or used from the start. The skill configures the workflow; generated project instructions guide its day-to-day application.
+| Skill | When to use it | Example request |
+| --- | --- | --- |
+| [project-framework](plugins/project-framework/skills/project-framework/SKILL.md) | Set up or update a project, document a codebase or coordinate repositories | “Preview how you would adopt this repository. Keep our tools and leave all files unchanged.” |
+| [resume-project-task](plugins/project-framework/skills/resume-project-task/SKILL.md) | Continue a task or prepare a handoff | “I started APP-123 on another computer. Find the latest checkpoint and tell me what remains.” |
 
-During setup, the maintainer can opt into a [credential workflow](references/secrets.md) for personal identities, project environments and delegated operations. The project records the choice for subsequent sessions.
+## Install
 
-## Start with a request
+Choose one method per client. Installing both a plugin and a local copy makes each skill appear twice.
 
-“Help me understand how this project works” is enough for an initial walkthrough. For a permanent setup, try “Adopt the workflow in this repository and keep our current tools.” To continue work, give the agent the task or the project link and say what outcome you need. The agent finds the appropriate checkout and explains any decision that needs your input.
-
-The agent may suggest a specialist skill when a real task exposes a gap. It checks the source, version and access first. You can ignore a suggestion or ask to stop receiving them. [Suggestion criteria](assets/project/common/docs/GUIDE.md#optional-specialist-skills)
-
-## How it works
-
-1. **Understand the work.** Read the relevant sources, identify the requested outcome and define observable acceptance criteria.
-2. **Plan at the right scale.** Use a bounded task for a small change; record a plan and dependencies when the work spans multiple outcomes. Reuse the project's planning conventions.
-3. **Establish responsibility.** Identify the authoritative task record, active owner and affected repositories. Coordinate dependencies before parallel execution.
-4. **Execute and verify.** Isolate changes, run the relevant checks and review the result against its acceptance criteria. Missing or stale evidence remains explicit.
-5. **Integrate and preserve context.** Complete authorized delivery steps, update authoritative documents and record the state needed to resume.
-
-These phases define the information and evidence each step needs. They do not require a new meeting, document or approval for every change; reuse decisions and authorization already supplied.
-
-## Principles
-
-| Principle | Practical consequence |
-| --- | --- |
-| Explicit authority | Each task, decision and document has an identified source of truth; projections link back to it |
-| Proportionate process | Task size, risk and dependencies determine planning and review effort |
-| Evidence before completion | A passing structural check, saved URL or intended action is not proof of the outcome |
-| Durable context | Scope, decisions, verification and unfinished work remain recoverable outside a chat |
-| Conservative adoption | Existing code, documentation, automation and project conventions are inspected and preserved |
-| Coordinated concurrency | Parallel work has distinct scopes, ownership and isolated changes; local locks are not distributed coordination |
-
-## Implementation and supported tools
-
-The method does not prescribe a team size, application architecture or deployment model. This package provides a concrete implementation for Git-based projects and Codex/Claude Code; support for additional clients or platforms requires an adapter and validation.
-
-| Capability | Included implementation |
-| --- | --- |
-| Project instructions | Codex `AGENTS.md`, Claude Code import, shared workflow and optional client hooks |
-| Repository setup | GitHub, Bitbucket or GitLab; single repository, workspace and component layouts |
-| Task tracking | GitHub Issues or Jira; one configured authoritative tracker, with local IDs when disconnected |
-| Planning | Existing project conventions; optional pinned OpenSpec integration |
-| Verification | Configured commands, checkout-bound evidence and provider-specific CI templates |
-| Documentation | Versioned sources and an optional Confluence projection with registered authoritative pages |
-| Continuity | Task checkpoints, repository revisions and access/dependency checks on resume |
-
-Currently supported provider/tracker combinations are GitHub with GitHub Issues or Jira, and Bitbucket or GitLab with Jira. Choose from the project's existing tools and requirements; no combination is a methodological requirement. Confluence and OpenSpec are optional. Using a different service does not imply that the bundled scripts support it.
-
-The package also provides dry-run adoption, conservative template updates and interruption recovery. English instructions and CLI messages are separate from the user-confirmed language of task/document content. Example documentation topics are starting points, not required project workstreams.
-
-Python >=3.10 and Git support the local workflow; the helpers use the Python standard library. OpenSpec 2.0.0 requires Node >=22.12.0 and npm only when selected. Remote authentication, permissions, execution and account limits belong to the actual service/client.
-
-## Install the complete skill
-
-Clone the release repository, then preview an installation:
+### Codex CLI
 
 ```sh
-git clone https://github.com/lucaboy/project-framework.git
-cd project-framework
+codex plugin marketplace add lucaboy/project-framework
+codex plugin add project-framework@project-framework
 ```
 
-Add `--apply` to one installation command when intended:
+### Claude Code
+
+Run this in a Claude Code session.
+
+```text
+/plugin install project-framework --marketplace lucaboy/project-framework
+```
+
+Open a new session after installing. If a skill does not start automatically, type `$` in Codex and select it, or use `/project-framework:project-framework` or `/project-framework:resume-project-task` in Claude Code.
+
+### Copy the skills from a clone
+
+From the root of this repository, preview the destination paths, then apply the plan.
 
 ```sh
 python3 scripts/install_skill.py --client both
-python3 scripts/install_skill.py --client both --project /path/to/project
+python3 scripts/install_skill.py --client both --apply
 ```
 
-Choose personal or project installation, not both. Codex uses `.agents/skills/project-framework`; Claude Code uses `.claude/skills/project-framework` (or its configured personal directory). `--base /temporary/directory` supports an isolated test. Existing installations are never overwritten. Open a new client session and verify discovery. Copy the **whole package**, not SKILL.md alone.
+Use `--client codex` or `--client claude` for one client. To replace an older copy, add `--upgrade` to both commands. The installer keeps a backup outside the skills directory.
 
-Invoke `$project-framework` in Codex or the corresponding discovered skill in Claude Code. For example: “Apply the project methodology to this repository: establish authoritative sources, task and planning conventions, verification criteria and delivery checkpoints. Reuse the existing tools and preserve project-owned content.”
+## Set up a project
 
-The agent suggests a content language from your messages and asks for confirmation unless you already chose it explicitly. A saved choice is not silently changed by a later conversation language. Existing human content is preserved.
+Ask the agent to preview setup in your project. Tell it which Git host and tracker you use, which commands check your code and which language to use for documents. Review the proposed files and warnings before applying.
 
-To build and test plugin packages for Codex and Claude Code, see [Plugin distribution in the source repository](https://github.com/lucaboy/project-framework/blob/main/packaging/SUBMISSION.md).
-
-## Check a project before resuming
+You can also run the generator from a clone of **this repository**. This example previews adoption of an existing GitHub repository that uses GitHub Issues. Replace `/path/to/orders` with its root.
 
 ```sh
-python3 scripts/framework.py inspect /path/to/checkout --target origin/main --task APP-123
+python3 plugins/project-framework/skills/project-framework/scripts/framework.py init /path/to/orders \
+  --name Orders --provider github --tracker github --adopt
 ```
 
-Choose the actual integration ref. Omit `--target` to use each tracked upstream and `--task` to skip task matching. The command accepts a Git root or a folder of sibling checkouts. It works with older project templates. It reports package, working, committed and target versions, local branch differences, candidate worktrees and checkpoint paths that may block an update. It does not fetch. Missing or ambiguous targets and incomplete comparisons yield `partial` with exit 2. See [resuming work](references/resume.md).
+- For a new project, use an empty destination and replace `--adopt` with `--git`.
+- For an existing installation with `.project/template-state.json`, follow [Update](#update).
+- To write the proposed changes, repeat the command with `--apply`. Review the diff, set the project purpose and check commands in `.project/config.json`, then commit setup separately.
 
-Updating the installed skill leaves existing projects on their recorded versions. Review [the update procedure](references/procedure.md#update) for local overrides, adapter tests and rollout across multiple targets.
+[Adoption](plugins/project-framework/skills/project-framework/references/adopt.md) preserves existing code and documents, adds marked sections to shared files and merges client settings. Check the CI plan carefully. If you already have a pipeline, integrate the checks there. For several repositories, see the [workspace guide](plugins/project-framework/skills/project-framework/references/workspace.md).
 
-## Local CLI
+## Work in a configured project
+
+Run these commands from the **project root**. On Windows, use `python` or `py -3` in place of `python3`.
+
+| Command | Result |
+| --- | --- |
+| `python3 scripts/project.py status --text` | Shows the checkout, recent checks and open tasks on known branches. Run `git fetch` first to refresh remote-tracking branches. |
+| `python3 scripts/project.py report` | Prints a Markdown summary of tasks, recent changes, decisions and documents to review. |
+| `python3 scripts/project.py doctor` | Checks setup, local links and documentation. Read warnings even if it exits successfully. |
+| `python3 scripts/project.py verify` | Runs the configured commands immediately and records the result locally. Review those commands before running them. |
+| `python3 scripts/project.py trace --text` | Follows the current tip and lists changes missing a task, accepted pull request or explanation. Use `--base origin/main` to check a proposal against that target. |
+
+The project README and `docs/INDEX.md` point readers to the documentation. `AGENTS.md` and `CLAUDE.md` give agents shared instructions. Record lasting decisions in `docs/decisions/`. To hand off work, commit the changes, save the next step in a checkpoint under `docs/tasks/`, then commit the checkpoint and push the branch. A new clone can only find work that reached the remote.
+
+## Checks and limits
+
+Tracking starts with the setup commit. New projects default to `required`, which fails the check on unexplained changes. Adopted and upgraded projects default to `report`, which lists gaps. To enforce the check, set `tracking.mode` to `required` in `.project/config.json`, run `trace` in CI with full history, require the check on your Git host and restrict direct pushes. Check the resulting history after merging. See [verification and tracking](plugins/project-framework/skills/project-framework/references/verification.md).
+
+The plugin itself has no hooks. Setup adds a session summary to the project. For a quick start it checks up to 60 recent branch refs. Run `status` or `report` to scan all available branches. Hook activation depends on client settings, trust and shell support. On Windows, Claude Code needs a compatible shell such as Git Bash.
+
+The Python scripts use the standard library. Cloning, fetching, live GitHub checks and optional OpenSpec installation use the network. Project-defined checks can also contact external services. The framework does not push commits, open pull requests or publish pages for you.
+
+## Supported tools
+
+Use GitHub with GitHub Issues or Jira, or GitLab and Bitbucket with Jira. [Confluence](plugins/project-framework/skills/project-framework/references/integrations.md) and [OpenSpec](plugins/project-framework/skills/project-framework/references/adopt.md#openspec) are optional. See [validation results and limits](VALIDATION.md) for tested environments.
+
+## Update
+
+Update the plugin in your client or [upgrade the copied skills](#copy-the-skills-from-a-clone). If Claude Code already has a pre-release copy labelled 2.0.0, refresh the marketplace and reinstall the plugin as described in the [update guide](plugins/project-framework/skills/project-framework/references/update.md). Then update each configured project on a separate branch. From a current clone of this repository, preview the plan.
 
 ```sh
-python3 scripts/framework.py init /path/to/new-project --name "Example" --git
-python3 scripts/framework.py init /path/to/existing-project --name "Example" --adopt
-python3 scripts/framework.py update /path/to/project
-python3 scripts/framework.py recover /path/to/interrupted-project
+python3 plugins/project-framework/skills/project-framework/scripts/framework.py update /path/to/project
 ```
 
-These are previews; add `--apply` to write. Supply `--provider` and `--tracker` for the selected supported tools. The CLI defaults to `github`/`jira` when omitted; these are implementation defaults, not a recommendation to introduce Jira. Read warnings and diffs. The generator does not run application commands, commit code or create remote resources. In a generated project, configure real checks and run:
+Review conflicts and local edits before repeating with `--apply`. For the 1.x migration, including manual CI changes and OpenSpec, read the [upgrade notes](CHANGELOG.md#upgrade-from-1x) and [update guide](plugins/project-framework/skills/project-framework/references/update.md).
 
-```sh
-python3 scripts/project.py language --set "English" --apply
-python3 scripts/project.py doctor
-python3 scripts/project.py verify
-python3 scripts/project.py status --text
-```
+## Contribute
 
-Use the user's confirmed language in the first command. `doctor` checks structure and warns about remaining setup. `verify` executes configured commands. A workspace reports partial coverage when it skips components. Missing configured checkouts and explicitly selected components without commands produce a nonzero exit. See [verification details](references/procedure.md#verification-and-checkpoints).
+See [Contributing](CONTRIBUTING.md) for tests and release steps, and [Technical references](docs/SOURCES.md) for official documentation.
 
-The startup hook inventories local tools. For required reads, select `preflight --require jira --via connector` or `preflight --live --require-repo backend --via cli`. Only selected targets are probed. Without selectors `--live` can probe all configured github.com repositories. Use the same session ID when recording results. See [integration checks](assets/project/common/.project/INTEGRATIONS.md#session-preflight).
-
-Most configuration commands preview unless `--apply` is supplied. Explicit execution commands (`verify`, `preflight`, `spec`) and `repos --update` are not dry runs. `repos --apply` clones missing repositories; `openspec --apply` downloads pinned dependencies locally. No helper pushes, creates PRs, publishes pages or sends messages.
-
-## Repository structure and resuming work
-
-Use `--kind workspace` for the coordination repository, register components with `project.py repo`, and clone them under ignored `repos/`. `--kind component` adds short standalone instructions and template provenance without duplicating the workflow runtime. Application repositories keep their own pipelines. Use separate task branches/worktrees; coordinate shared workspace edits and tracker claims.
-
-On another computer, clone the workspace/project, retrieve the checkpoint's code branches/commits, restore dependencies and client access, and verify that checkout. Do not initialize again. Unpushed work, credentials and ignored local evidence do not travel with Git. Remote execution requires a supported client/provider environment; GitHub and Bitbucket integrations are not assumed equivalent.
-
-## Boundaries
-
-Local scripts enforce the file and evidence checks covered in [VALIDATION.md](VALIDATION.md). Language confirmation, tracker ownership, evidence attestation and publication discipline rely on agents following instructions and host permissions. Local locks do not arbitrate multiple computers or manual edits. Confluence-only page registration is not verification of that page. Hooks require client support and trust; a config file is not proof of activation.
-
-On Windows use `python` or `py -3`. Bundled shell hooks need a compatible shell and supported client (for example Git Bash), otherwise use the manual preflight path. See [VALIDATION.md](VALIDATION.md) for coverage by version, platform and client.
-
-Updates preserve project-owned content; managed instruction/template text is supplied in English. Follow the [language update procedure](references/procedure.md#language-during-updates) to inspect replacements, resolve local edits and author task/document prose in the confirmed language. Removed files are not deleted automatically.
-
-## Maintenance
-
-Run `PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -v`. Tests generate disposable projects and local Git fixtures; no service credentials or remote writes are needed. See [VALIDATION.md](VALIDATION.md) for results and limits, [SKILL.md](SKILL.md) for agent instructions, and [references/sources.md](references/sources.md) for the external documentation used by the integrations.
-
-The framework establishes the project-level workflow. Specialized implementation practices can supply design, debugging, testing or review techniques within it. Reuse an existing practice when it meets the task's needs; resolve conflicting instructions explicitly rather than combining two mandatory workflows. Load supporting references only when relevant.
-
-## License
-
-[MIT](LICENSE). Generated projects include the template license notice in `.project/LICENSE`; retain it when redistributing substantial portions of the supplied material. Adopting this framework does not change the license of your existing code or documents. Downloaded dependencies retain their own licenses.
+[MIT license](LICENSE). Generated projects include the template license in `.project/LICENSE`. Your code keeps its own license.

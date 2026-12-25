@@ -14,7 +14,8 @@ jobs:
   suite:
     name: Full suite (${{ matrix.os }}, Python ${{ matrix.python }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 10
+    # The full suite of Git and Python subprocess tests exceeds ten minutes on Intel macOS.
+    timeout-minutes: ${{ matrix.os == 'macos-15-intel' && 20 || 10 }}
     strategy:
       fail-fast: false
       matrix:
@@ -55,7 +56,7 @@ jobs:
       # POSIX signal/process and shell-hook tests belong to the full Unix suite.
       # This job exercises native Windows file updates, locks, Unicode and Git handoffs.
       - run: >-
-          python -m unittest -v test_adoption test_release
+          python -m unittest -v test_adoption test_release test_history test_documentation
           test_framework.ProjectTests.test_dry_run_does_not_create_destination
           test_framework.ProjectTests.test_provider_and_tracker_profiles
           test_framework.ProjectTests.test_complete_skill_installation_for_both_clients

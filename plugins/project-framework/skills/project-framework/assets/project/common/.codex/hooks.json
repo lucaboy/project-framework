@@ -1,0 +1,13 @@
+{
+  "hooks": {
+    "SessionStart": [{
+      "matcher": "startup|resume|clear|compact|fork",
+      "hooks": [{
+        "type": "command",
+        "command": "sh -c 'for PY in python3 python py; do \"$PY\" -c \"\" >/dev/null 2>&1 && break; done; \"$PY\" \"$(git rev-parse --show-toplevel)/scripts/preflight.py\" hook --client codex'",
+        "commandWindows": "git -c alias.project-hook=!py project-hook scripts/preflight.py hook --client codex || git -c alias.project-hook=!python project-hook scripts/preflight.py hook --client codex",
+        "timeout": 25
+      }]
+    }]
+  }
+}

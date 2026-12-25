@@ -1,0 +1,46 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "project-framework",
+  "version": "2.0.0",
+  "description": "Keep a Git project's context, change history and documentation usable across chats, computers and AI coding agents.",
+  "author": {
+    "name": "lucaboy",
+    "url": "https://github.com/lucaboy"
+  },
+  "homepage": "https://github.com/lucaboy/project-framework",
+  "repository": "https://github.com/lucaboy/project-framework",
+  "license": "MIT",
+  "keywords": [
+    "project-context",
+    "change-tracking",
+    "documentation",
+    "handoff",
+    "workflow"
+  ],
+  "extensions": {
+    "com.openai": {
+      "onboardingSkill": "./skills/project-framework/SKILL.md",
+      "interface": {
+        "displayName": "Project Framework",
+        "shortDescription": "Durable project context",
+        "longDescription": "Set up a new Git project or adopt an existing one so that its context lives in the repository, not in a chat. Project Framework gives agents short shared instructions, records work in progress for the next person or agent, lists landed changes without a recorded reason, and writes a report people can read. Every setup starts with a preview. Local setup requires Git and Python 3.10 or newer. GitHub, GitLab, Bitbucket, Jira, Confluence and OpenSpec support depends on the environment and integrations you configure.",
+        "developerName": "lucaboy",
+        "category": "Developer Tools",
+        "capabilities": [
+          "Project setup and adoption",
+          "Change tracking and readable reports",
+          "Task handoffs"
+        ],
+        "websiteURL": "https://github.com/lucaboy/project-framework",
+        "supportURL": "https://github.com/lucaboy/project-framework/issues",
+        "defaultPrompt": [
+          "Preview a Project Framework setup for this repository.",
+          "Resume the recorded task on this branch."
+        ],
+        "brandColor": "#243651",
+        "composerIcon": "./assets/icon.png",
+        "logo": "./assets/icon.png"
+      }
+    }
+  }
+}

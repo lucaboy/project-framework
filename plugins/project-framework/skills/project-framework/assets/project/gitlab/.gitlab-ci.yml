@@ -1,0 +1,39 @@
+project-checks:
+  image: python:3.12
+  variables:
+    GIT_DEPTH: "0" # trace reads the history, not only the last commit
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+  script:
+    - |
+      BASE=
+      if [ "$CI_PIPELINE_SOURCE" = merge_request_event ]; then
+        case "$CI_MERGE_REQUEST_EVENT_TYPE" in
+          merged_result|merge_train)
+            # The temporary merge already includes the target as its first parent.
+            BASE="$CI_COMMIT_SHA^1" ;;
+          *)
+            # A detached request needs the target's current settings, which may have changed since the diff base.
+            if [ -z "$CI_PROJECT_ID" ] || [ "$CI_PROJECT_ID" != "$CI_MERGE_REQUEST_PROJECT_ID" ]; then
+              echo "Cannot verify the target branch from a fork. Review the request and run checks in the target project." >&2
+              exit 2
+            fi
+            target="refs/heads/$CI_MERGE_REQUEST_TARGET_BRANCH_NAME"
+            git check-ref-format "$target" && git fetch -q --no-tags origin "$target" &&
+              BASE=$(git rev-parse --verify 'FETCH_HEAD^{commit}') || {
+                echo "Cannot fetch the current merge request target from origin." >&2
+                exit 2
+              } ;;
+        esac
+      fi
+    # The report also lists tasks that are open on other branches.
+    - git fetch -q origin "+refs/heads/*:refs/remotes/origin/*" || true
+    - python3 scripts/project.py report --output .project/local/report.md
+    - python3 scripts/project.py doctor
+    - python3 scripts/project.py verify
+    # Last: a job stops at the first failure, and a change without a reason must not hide the other results.
+    - python3 scripts/project.py trace --text ${BASE:+--base "$BASE"}
+  artifacts:
+    when: always
+    paths: [.project/local/report.md]

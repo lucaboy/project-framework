@@ -135,7 +135,7 @@ class ReleaseTests(base.ProjectFixture):
         before = path.read_bytes()
         newer = self.newer_skill()
         template = newer / 'assets/project/common/AGENTS.md.tmpl'
-        template.write_text(template.read_text() + '\nNew managed rule.\n')
+        base.add_rule(template, '\nNew managed rule.\n')
         result = base.run(newer / 'scripts/framework.py', 'update', self.project, '--apply')
         self.assertEqual(result.returncode, 0, result.stdout)
         after = path.read_bytes()
@@ -216,11 +216,11 @@ class ReleaseTests(base.ProjectFixture):
         destination = self.base / 'installation'
         result = base.run(base.INSTALL, '--base', destination, '--client', 'both', '--apply')
         self.assertEqual(result.returncode, 0, result.stdout)
-        expected = (base.PACKAGE / 'LICENSE').read_bytes()
-        for path in json.loads(result.stdout)['paths']:
-            self.assertEqual((Path(path) / 'LICENSE').read_bytes(), expected)
-            self.assertFalse((Path(path) / 'tests').exists())
-            self.assertFalse(list(Path(path).rglob('.DS_Store')))
+        expected = (base.REPOSITORY / 'LICENSE').read_bytes()
+        for client in ('.agents', '.claude'):
+            installed = destination / client / 'skills/project-framework'
+            self.assertEqual((installed / 'LICENSE').read_bytes(), expected)
+            self.assertFalse(list(installed.rglob('.DS_Store')))
         for kind in ('single', 'workspace', 'component'):
             target = self.base / kind
             result = base.run(base.FRAMEWORK, 'init', target, '--name', 'Licensed', '--kind', kind, '--apply')

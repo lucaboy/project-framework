@@ -1,0 +1,31 @@
+name: Project checks
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: checks-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  checks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # trace reads the history, not only the last commit
+      # Add runtime setup and locked dependency installation for the selected stack here.
+      - run: python3 scripts/project.py doctor
+      - run: python3 scripts/project.py verify
+      - name: Look for changes without a recorded reason
+        if: ${{ !cancelled() }}
+        env:
+          BASE: ${{ github.base_ref }}
+        run: python3 scripts/project.py trace --text ${BASE:+--base "origin/$BASE"}
+      - name: Readable project report
+        if: ${{ !cancelled() }}
+        run: python3 scripts/project.py report >> "$GITHUB_STEP_SUMMARY"

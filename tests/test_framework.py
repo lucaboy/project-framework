@@ -1,5 +1,7 @@
 """Behavioral tests for generation, conservative updates and project state."""
+import contextlib
 import importlib.util
+import io
 import json
 import os
 from pathlib import Path
@@ -9,16 +11,26 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
-PACKAGE = Path(__file__).resolve().parent.parent
+REPOSITORY = Path(__file__).resolve().parent.parent
+PLUGIN = REPOSITORY / "plugins/project-framework"
+PACKAGE = PLUGIN / "skills/project-framework"
 FRAMEWORK = PACKAGE / "scripts/framework.py"
-INSTALL = PACKAGE / "scripts/install_skill.py"
+INSTALL = REPOSITORY / "scripts/install_skill.py"
+BEGIN = "<!-- project-framework:begin -->\n"
 
 
 def run(script, *args, cwd=None):
     return subprocess.run([sys.executable, str(script), *map(str, args)], cwd=cwd,
                           capture_output=True, text=True,
                           env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"})
+
+
+def add_rule(template, text):
+    """Extend a template as a release would: inside its managed section when it ships one."""
+    value, end = template.read_text(), "<!-- project-framework:end -->"
+    template.write_text(value.replace(end, text + end) if end in value else value + text)
 
 
 class ProjectFixture(unittest.TestCase):
@@ -30,9 +42,9 @@ class ProjectFixture(unittest.TestCase):
     def tearDown(self):
         self.temp.cleanup()
 
-    def create(self, provider="github", tracker="jira", profile="generic"):
-        result = run(FRAMEWORK, "init", self.project, "--name", "Progetto demo",
-                     "--provider", provider, "--tracker", tracker, "--profile", profile, "--git", "--apply")
+    def create(self, provider="github", tracker="jira", profile="generic", openspec=False):
+        result = run(FRAMEWORK, "init", self.project, "--name", "Progetto demo", "--provider", provider, "--tracker", tracker,
+                     "--profile", profile, "--git", "--apply", *(["--openspec"] if openspec else []))
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         return self.project / "scripts/project.py"
 
@@ -75,7 +87,7 @@ class ProjectTests(ProjectFixture):
                 self.assertEqual((self.project / "bitbucket-pipelines.yml").exists(), provider == "bitbucket")
                 self.assertEqual((self.project / ".gitlab-ci.yml").exists(), provider == "gitlab")
                 self.assertEqual((self.project / ".github/ISSUE_TEMPLATE/task.yml").exists(), tracker == "github")
-                self.assertIn("Areas to map", (self.project / "docs/ARCHITECTURE.md").read_text())
+                self.assertIn("Areas to map", (self.project / "docs/INDEX.md").read_text())
 
     def test_refuses_mixed_bitbucket_github_tracker(self):
         result = run(FRAMEWORK, "init", self.project, "--name", "Demo", "--provider", "bitbucket",
@@ -130,23 +142,23 @@ class ProjectTests(ProjectFixture):
 
     def test_edited_project_documents_survive_updates(self):
         self.create()
-        product = self.project / "docs/PRODUCT.md"
-        product.write_text("Decisione reale dell'utente")
+        index = self.project / "docs/INDEX.md"
+        index.write_text("Decisione reale dell'utente")
         result = run(FRAMEWORK, "update", self.project, "--apply")
         self.assertEqual(result.returncode, 0, result.stdout)
-        self.assertEqual(product.read_text(), "Decisione reale dell'utente")
+        self.assertEqual(index.read_text(), "Decisione reale dell'utente")
 
     def test_update_applies_untouched_files_but_aborts_all_writes_on_conflict(self):
         self.create()
         newer = self.base / "newer-skill"
         shutil.copytree(PACKAGE, newer, ignore=shutil.ignore_patterns("__pycache__", ".git"))
         incoming = newer / "assets/project/common/AGENTS.md.tmpl"
-        incoming.write_text(incoming.read_text() + "\nNuova regola upstream.\n")
+        add_rule(incoming, "\nNuova regola upstream.\n")
         result = run(newer / "scripts/framework.py", "update", self.project, "--apply")
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertIn("Nuova regola upstream", (self.project / "AGENTS.md").read_text())
         (self.project / "AGENTS.md").write_text("Istruzioni locali modificate")
-        incoming.write_text(incoming.read_text() + "Seconda modifica upstream.\n")
+        add_rule(incoming, "Seconda modifica upstream.\n")
         (newer / "assets/project/common/new-managed.txt").write_text("nuovo")
         old_state = (self.project / ".project/template-state.json").read_bytes()
         result = run(newer / "scripts/framework.py", "update", self.project, "--apply")
@@ -182,7 +194,7 @@ class ProjectTests(ProjectFixture):
         self.assertEqual(json.loads(result.stdout)["status"], "not_configured")
 
     def test_doctor_reports_partial_openspec_setup_for_each_client(self):
-        script = self.create()
+        script = self.create(openspec=True)
         dependencies = json.loads((self.project / ".project/dependencies.json").read_text())
         for name in dependencies["openspec"]["skills"]:
             skill = self.project / (".agents/skills/" + name + "/SKILL.md")
@@ -195,7 +207,7 @@ class ProjectTests(ProjectFixture):
         self.assertTrue(any("OpenSpec" in warning for warning in value["warnings"]))
 
     def test_doctor_detects_missing_workflow_beyond_propose(self):
-        script = self.create()
+        script = self.create(openspec=True)
         dependencies = json.loads((self.project / ".project/dependencies.json").read_text())
         for folder in [".agents/skills", ".claude/skills"]:
             for name in dependencies["openspec"]["skills"]:
@@ -272,7 +284,7 @@ class ProjectTests(ProjectFixture):
         self.assertEqual(json.loads(result.stdout)["status"], "linked_unverified")
 
     def test_openspec_preview_uses_pinned_lockfile_without_network(self):
-        script = self.create()
+        script = self.create(openspec=True)
         result = run(script, "openspec")
         self.assertEqual(result.returncode, 0, result.stdout)
         value = json.loads(result.stdout)
@@ -282,9 +294,14 @@ class ProjectTests(ProjectFixture):
         self.assertFalse((self.project / ".project/local").exists())
         lock = json.loads((self.project / ".project/tooling/package-lock.json").read_text())
         self.assertEqual(lock["packages"]["node_modules/@fission-ai/openspec"]["version"], "2.0.0")
+        # OpenSpec 2.0.0 requests cross-spawn 7.0.6, affected by GHSA-ghv9-86vm-4v8m on Windows.
+        package = json.loads((self.project / ".project/tooling/package.json").read_text())
+        version = lock["packages"]["node_modules/cross-spawn"]["version"]
+        self.assertGreaterEqual(tuple(map(int, version.split("."))), (7, 1, 0))
+        self.assertEqual(package["overrides"]["cross-spawn"], version)
 
     def test_openspec_setup_checks_the_node_version_before_installing(self):
-        script = self.create()
+        script = self.create(openspec=True)
         tools = self.base / "fake-tools"
         tools.mkdir()
         (tools / "npm").write_text("#!/bin/sh\nexit 0\n")
@@ -314,21 +331,115 @@ class ProjectTests(ProjectFixture):
         result = run(INSTALL, "--client", "both", "--base", self.base, "--apply")
         self.assertEqual(result.returncode, 0, result.stdout)
         for client in [".agents", ".claude"]:
-            installed = self.base / client / "skills/project-framework"
-            self.assertTrue((installed / "SKILL.md").is_file())
-            self.assertIn("name: project-framework\n", (installed / "SKILL.md").read_text())
+            skills = self.base / client / "skills"
+            self.assertEqual({path.name for path in skills.iterdir()}, {path.name for path in (PLUGIN / "skills").iterdir()
+                                                                       if (path / "SKILL.md").is_file()})
+            for skill in skills.iterdir():
+                self.assertIn(f"name: {skill.name}\n", (skill / "SKILL.md").read_text())
+            installed = skills / "project-framework"
             target = self.base / (client + "-project")
             result = run(installed / "scripts/framework.py", "init", target, "--name", "Installed", "--apply")
             self.assertEqual(result.returncode, 0, result.stdout)
             self.assertTrue((target / "scripts/project.py").is_file())
-            # The copy leaves out the package's own .gitignore, never the one it distributes.
             self.assertTrue((target / ".gitignore").is_file())
-            self.assertFalse((installed / ".gitignore").exists())
-            self.assertFalse((installed / ".github").exists())
-            self.assertFalse((installed / ".gitattributes").exists())
             self.assertTrue((target / ".github/workflows/ci.yml").is_file())
         result = run(INSTALL, "--client", "both", "--base", self.base, "--apply")
-        self.assertEqual(result.returncode, 2)
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertEqual({item["action"] for item in json.loads(result.stdout)["clients"]}, {"current"})
+
+    def test_upgrade_replaces_an_old_copy_and_keeps_it_outside_the_skill_list(self):
+        old = self.base / ".agents/skills/project-framework"
+        old.mkdir(parents=True)
+        (old / "VERSION").write_text("1.1.0\n")
+        (old / "SKILL.md").write_text("name: project-framework\n")
+        (old / "personal-note.md").write_text("keep me")
+        refused = run(INSTALL, "--client", "both", "--base", self.base, "--apply")
+        self.assertEqual(refused.returncode, 2)
+        codex, claude = json.loads(refused.stdout)["clients"]
+        self.assertEqual((codex["action"], codex["installed"]), ("refused", "1.1.0"))
+        self.assertIn("--upgrade", codex["reason"])
+        self.assertEqual(claude["action"], "installed")  # One client must not block the other.
+        self.assertTrue((old / "personal-note.md").is_file())
+        upgraded = json.loads(run(INSTALL, "--base", self.base, "--upgrade", "--apply").stdout)["clients"][0]
+        self.assertEqual(upgraded["action"], "upgraded")
+        backup = Path(upgraded["backup"])
+        self.assertEqual((backup / "project-framework/personal-note.md").read_text(), "keep me")
+        self.assertNotIn("skills", backup.relative_to(self.base.resolve()).parts)
+        self.assertFalse((old / "personal-note.md").exists())
+        self.assertFalse(list((self.base / ".agents").glob(".project-framework-*")))
+        # Later edits are detected from the installation record.
+        (old / "SKILL.md").write_text("local edit")
+        plan = json.loads(run(INSTALL, "--base", self.base, "--upgrade").stdout)["clients"][0]
+        self.assertEqual(plan["changed_files"], ["project-framework/SKILL.md"])
+        (old / "VERSION").write_text("99.0.0\n")
+        newer = run(INSTALL, "--base", self.base, "--upgrade", "--apply")
+        self.assertEqual(newer.returncode, 2)
+        self.assertIn("newer", newer.stdout)
+
+    def install(self, *arguments, replace):
+        """Run the installer in this process, with another way to rename a directory."""
+        spec = importlib.util.spec_from_file_location("tested_installer", INSTALL)
+        module = importlib.util.module_from_spec(spec); spec.loader.exec_module(module)
+        output = io.StringIO()
+        with mock.patch.object(sys, "argv", ["install", "--base", str(self.base), *arguments]), \
+                mock.patch.object(module.os, "replace", side_effect=replace), contextlib.redirect_stdout(output):
+            code = module.main()
+        return code, json.loads(output.getvalue())
+
+    def older_copy(self, client):
+        path = (self.base / client / "skills/project-framework").resolve()
+        path.mkdir(parents=True)
+        (path / "SKILL.md").write_text("previous")
+        return path
+
+    def test_failed_upgrade_restores_the_installed_copy_and_the_other_client_is_still_reported(self):
+        replace = os.replace
+        for failing, step in ((".agents", "place"), (".claude", "place"), (".claude", "back up")):
+            with self.subTest(failing=failing, step=step):
+                copies = {client: self.older_copy(client) for client in (".agents", ".claude")}
+
+                def fail(source, target):
+                    if (Path(source) == copies[failing] if step == "back up" else
+                            Path(target) == copies[failing] and ".project-framework-" in str(source)):
+                        raise PermissionError(13, "simulated failure")
+                    return replace(source, target)
+
+                code, value = self.install("--client", "both", "--upgrade", "--apply", replace=fail)
+                self.assertEqual((code, value["status"]), (2, "error"))
+                for client, entry in zip(copies, value["clients"]):
+                    if client == failing:
+                        self.assertEqual(entry["action"], "failed")
+                        self.assertIn("simulated failure", entry["reason"])
+                        self.assertEqual((copies[client] / "SKILL.md").read_text(), "previous")
+                        self.assertEqual({path.name for path in (self.base / client).iterdir()}, {"skills"})
+                    else:
+                        self.assertEqual(entry["action"], "upgraded")
+                        self.assertEqual((Path(entry["backup"]) / "project-framework/SKILL.md").read_text(), "previous")
+                    shutil.rmtree(self.base / client)
+
+    def test_an_upgrade_stopped_between_its_two_renames_is_named_by_the_next_run(self):
+        replace = os.replace
+        for skills in (1, 2):  # Versions before 2.0 had only the first one.
+            with self.subTest(skills=skills):
+                copy = self.older_copy(".agents")
+                if skills == 2:
+                    (copy.parent / "resume-project-task").mkdir()
+
+                def stop(source, target):
+                    if Path(target) == copy:
+                        raise SystemExit  # Again when the old copy is put back: a killed process does not do it.
+                    return replace(source, target)
+
+                with self.assertRaises(SystemExit):
+                    self.install("--upgrade", "--apply", replace=stop)
+                self.assertFalse(copy.exists())
+                backup, = copy.parent.parent.glob("project-framework-backup-*")
+                for arguments in ([], ["--upgrade", "--apply"]):
+                    entry, = json.loads(run(INSTALL, "--base", self.base, *arguments).stdout)["clients"]
+                    self.assertIn(f"put {backup / 'project-framework'} in place of {copy}", entry["earlier_copy"])
+                entry, = json.loads(run(INSTALL, "--base", self.base).stdout)["clients"]
+                self.assertEqual((entry["action"], "earlier_copy" in entry), ("current", False))
+                shutil.rmtree(self.base / ".agents")
 
     def test_personal_installation_uses_the_directories_each_client_reads(self):
         # HOME is replaced so that a personal installation can never reach the real profile.
@@ -345,7 +456,6 @@ class ProjectTests(ProjectFixture):
         self.assertTrue((claude_root / "skills/project-framework/SKILL.md").is_file())
         self.assertFalse((self.base / "codex-config").exists())
         self.assertFalse(list(installed.rglob(".DS_Store")))
-        self.assertFalse((installed / "tests").exists())
 
     def test_generated_files_follow_umask_and_adoption_keeps_existing_modes(self):
         self.create()
@@ -366,10 +476,13 @@ class ProjectTests(ProjectFixture):
     def test_templates_are_read_as_utf8_whatever_the_locale(self):
         ascii_locale = {"LC_ALL": "C", "LANG": "C", "PYTHONUTF8": "0", "PYTHONCOERCECLOCALE": "0",
                         "PYTHONIOENCODING": "utf-8", "PYTHONDONTWRITEBYTECODE": "1"}
-        result = subprocess.run([sys.executable, str(FRAMEWORK), "init", str(self.project), "--name", "Demo", "--apply"],
+        skill = self.newer_skill()
+        (skill / "assets/project/common/docs/NOTE.md").write_text("Richiesta → verifica\n", encoding="utf-8")
+        result = subprocess.run([sys.executable, str(skill / "scripts/framework.py"), "init", str(self.project),
+                                 "--name", "Demo", "--apply"],
                                 capture_output=True, text=True, env={**os.environ, **ascii_locale})
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn("Outcome and scope → task and proportionate plan", (self.project / "README.md").read_text(encoding="utf-8"))
+        self.assertEqual((self.project / "docs/NOTE.md").read_text(encoding="utf-8"), "Richiesta → verifica\n")
         result = subprocess.run([sys.executable, str(self.project / "scripts/project.py"), "doctor"],
                                 capture_output=True, text=True, env={**os.environ, **ascii_locale})
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -414,7 +527,7 @@ class ProjectTests(ProjectFixture):
             self.assertEqual(value["remote_operations"], [])
 
     def test_clone_on_another_computer_reports_what_is_local_only(self):
-        script = self.create()
+        script = self.create(openspec=True)
         dependencies = json.loads((self.project / ".project/dependencies.json").read_text())
         for folder in [".agents/skills", ".claude/skills"]:
             for name in dependencies["openspec"]["skills"]:
@@ -457,21 +570,21 @@ class ProjectTests(ProjectFixture):
         self.create()
         newer = self.newer_skill()
         update = newer / "scripts/framework.py"
-        incoming = newer / "assets/project/common/AGENTS.md.tmpl"
-        local = self.project / "AGENTS.md"
+        incoming = newer / "assets/project/common/.project/REVIEW.md"
+        local = self.project / ".project/REVIEW.md"
         local.write_text(local.read_text() + "\n- Regola locale del team.\n")
         incoming.write_text(incoming.read_text() + "\n- Regola upstream uno.\n")
         value = json.loads(run(update, "update", self.project).stdout)
         self.assertEqual(value["status"], "conflict")
-        self.assertIn("+- Regola upstream uno.", value["diffs"]["AGENTS.md"])
-        self.assertIn("-- Regola locale del team.", value["diffs"]["AGENTS.md"])
+        self.assertIn("+- Regola upstream uno.", value["diffs"][".project/REVIEW.md"])
+        self.assertIn("-- Regola locale del team.", value["diffs"][".project/REVIEW.md"])
         # A path that is not in conflict is refused, so that a typo cannot pass silently.
-        result = run(update, "update", self.project, "--keep", "AGENTS.md", "--keep", "CLAUDE.md", "--apply")
+        result = run(update, "update", self.project, "--keep", ".project/REVIEW.md", "--keep", "CLAUDE.md", "--apply")
         self.assertEqual(result.returncode, 2, result.stdout)
         kept = local.read_text()
-        result = run(update, "update", self.project, "--keep", "AGENTS.md", "--apply")
+        result = run(update, "update", self.project, "--keep", ".project/REVIEW.md", "--apply")
         self.assertEqual(result.returncode, 0, result.stdout)
-        self.assertEqual(json.loads(result.stdout)["kept_project_versions"], ["AGENTS.md"])
+        self.assertEqual(json.loads(result.stdout)["kept_project_versions"], [".project/REVIEW.md"])
         self.assertEqual(local.read_text(), kept)
         self.assertEqual(json.loads(run(update, "update", self.project).stdout)["status"], "plan")
         incoming.write_text(incoming.read_text() + "- Regola upstream due.\n")

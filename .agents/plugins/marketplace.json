@@ -1,0 +1,20 @@
+{
+  "name": "project-framework",
+  "interface": {
+    "displayName": "Project Framework"
+  },
+  "plugins": [
+    {
+      "name": "project-framework",
+      "source": {
+        "source": "local",
+        "path": "./plugins/project-framework"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Developer Tools"
+    }
+  ]
+}

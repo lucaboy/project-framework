@@ -1,0 +1,16 @@
+{
+  "name": "project-framework",
+  "description": "Durable project context, change tracking and readable documentation for work with AI coding agents.",
+  "owner": {
+    "name": "lucaboy",
+    "url": "https://github.com/lucaboy"
+  },
+  "plugins": [
+    {
+      "name": "project-framework",
+      "source": "./plugins/project-framework",
+      "description": "Keep a Git project's context, change history and documentation usable across chats, computers and AI coding agents.",
+      "category": "development"
+    }
+  ]
+}

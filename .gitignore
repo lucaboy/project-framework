@@ -3,3 +3,4 @@ __pycache__/
 *.py[cod]
 *.zip
 dist/
+plugins/project-framework/evals/results/

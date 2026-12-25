@@ -243,7 +243,7 @@ class WorkspaceTests(base.ProjectFixture):
         result = run(script, *common, "--type", "api", "--title", "Contratto API", "--source", "docs/api.yaml", "--apply")
         self.assertEqual((result.returncode, json.loads(result.stdout)["warnings"]), (0, []))
         states = lambda: {item["id"]: item["state"] for item in json.loads(run(script, "docs").stdout)["documents"]}
-        self.assertEqual(states(), {"api-pubblica": "never_published"})
+        self.assertEqual(states(), {"api-pubblica": "repository_only"})  # No page and no Confluence: the source is enough.
         self.assertEqual(run(script, *common, "--published", "--apply").returncode, 2)  # No page yet.
         page = "https://example.atlassian.net/wiki/spaces/PC/pages/1"
         self.assertEqual(run(script, *common, "--page-url", page, "--published", "--apply").returncode, 0)
@@ -318,11 +318,12 @@ class WorkspaceTests(base.ProjectFixture):
         config = json.loads((self.project / ".project/config.json").read_text())
         self.assertEqual(config["automation"], {"tracker": "guided", "documentation": "guided"})
         self.assertEqual(run(script, "repo", "--name", "backend", "--apply").returncode, 2)  # Not a workspace.
-        # The always-loaded instructions stay short.
         # Always-loaded instructions cost on every task: only what is specific to this standard stays there.
-        self.assertLess(len((self.project / "AGENTS.md").read_text().split()), 240)
+        self.assertLess(len((self.project / "AGENTS.md").read_text().split()), 310)
         self.assertIn("Where to look:", (self.project / ".project/TEMPLATES.md").read_text())
-        self.assertLess(len((self.project / ".project/WORKFLOW.md").read_text().split()), 1040)
+        text = (self.project / ".project/WORKFLOW.md").read_text()
+        self.assertLess(len(text.split()), 1040)
+        self.assertNotIn("switch main", text)  # Changes may land on a branch with another name.
 
     def test_preflight_covers_workspace_repositories_and_the_programs_their_checks_need(self):
         self.workspace()
@@ -345,7 +346,8 @@ class WorkspaceTests(base.ProjectFixture):
         value = json.loads(result.stdout)
         self.assertEqual(value["repositories"]["backend"]["status"], "verified_read")
         self.assertNotIn("repository:backend", value["agent_checks"])
-        self.assertEqual(value["services"]["repository"]["status"], "not_configured")
+        complete = json.loads((self.project / value["complete_report"]).read_text())
+        self.assertEqual(complete["services"]["repository"]["status"], "not_configured")
         result = run(direct, "record", "--session", "chat-a", "--service", "repository", "--repo", "sconosciuto",
                      "--status", "unverified", "--target", target)
         self.assertEqual(result.returncode, 2)
@@ -389,7 +391,7 @@ class WorkspaceTests(base.ProjectFixture):
         self.assertEqual((value["documents"][0]["state"], value["to_update"]), ("page_authoritative", []))
         self.assertEqual(run(script, "doc", "--id", "pubblicita", "--published", "--apply").returncode, 2)
         self.assertIn("| Pubblicità | other | " + page + " |", json.loads(run(script, "hub").stdout)["markdown"])
-        self.assertIn("Area page", (self.project / ".project/TEMPLATES.md").read_text())
+        self.assertNotIn("Area page", (self.project / ".project/TEMPLATES.md").read_text())
 
     def test_mixed_provider_workspace_routes_reads_and_publishes_the_selected_provider(self):
         result = run(FRAMEWORK, "init", self.project, "--name", "Mixed", "--kind", "workspace",

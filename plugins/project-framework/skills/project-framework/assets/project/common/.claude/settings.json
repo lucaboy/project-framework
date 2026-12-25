@@ -1,0 +1,18 @@
+{
+  "permissions": {
+    "deny": [
+      "Read(./.env)", "Read(./.env.local)", "Read(./secrets/**)",
+      "Read(**/.env)", "Read(**/.env.[!e]*)", "Read(**/.env.e[!x]*)", "Read(**/*.pem)", "Read(**/*.key)"
+    ]
+  },
+  "hooks": {
+    "SessionStart": [{
+      "matcher": "startup|resume|clear|compact|fork",
+      "hooks": [{
+        "type": "command",
+        "command": "for PY in python3 python py; do \"$PY\" -c \"\" >/dev/null 2>&1 && break; done; \"$PY\" \"${CLAUDE_PROJECT_DIR}/scripts/preflight.py\" hook --client claude",
+        "timeout": 25
+      }]
+    }]
+  }
+}
